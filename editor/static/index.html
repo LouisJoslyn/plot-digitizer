@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plot digitizer</title>
+<link rel="stylesheet" href="/static/editor.css">
+</head>
+<body>
+<header id="bar">
+  <strong class="brand">Plot digitizer</strong>
+  <label class="btn" title="Open a PDF, PNG or JPG (or paste / drop one)">Open…<input id="file" type="file" accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.bmp,.webp" hidden></label>
+  <span id="pagebox" hidden>Page <button id="prevpage" class="btn small">‹</button> <input id="page" type="number" min="1" value="1"> / <span id="npages">1</span> <button id="nextpage" class="btn small">›</button></span>
+  <span class="sep"></span>
+  <span id="cropbar" hidden>
+    <span class="hint">Drag a box round the figure (or leave it for the whole page)</span>
+    <button id="digitize" class="btn primary">Digitize</button>
+  </span>
+  <span id="editbar" hidden>
+    <span class="tools" role="group" aria-label="Tool">
+      <button class="btn tool" data-tool="select" title="Select / drag (V)">Select</button>
+      <button class="btn tool" data-tool="add" title="Add points to the active series (A)">Add</button>
+    </span>
+    <button id="undo" class="btn" title="Undo (Ctrl/⌘ Z)">Undo</button>
+    <button id="redo" class="btn" title="Redo (Shift Ctrl/⌘ Z)">Redo</button>
+    <button id="recrop" class="btn" title="Choose a different region and digitize again">Re-crop…</button>
+    <span class="sep"></span>
+    <a id="csv" class="btn" download>CSV</a>
+    <a id="json" class="btn" download>Project JSON</a>
+    <span id="saved" class="muted"></span>
+  </span>
+</header>
+
+<main>
+  <section id="view" tabindex="0">
+    <div id="stage">
+      <img id="img" alt="" draggable="false">
+      <svg id="ov" xmlns="http://www.w3.org/2000/svg"></svg>
+    </div>
+    <canvas id="loupe" width="160" height="160" hidden></canvas>
+    <div id="busy" hidden><div class="spinner"></div><span id="busytext">Digitizing…</span></div>
+    <div id="start">
+      <h1>Digitize a plot</h1>
+      <p>Open a paper PDF or an image, paste a screenshot (⌘/Ctrl V), or drop a file here.</p>
+      <div id="recent"></div>
+    </div>
+  </section>
+
+  <aside id="panel" hidden>
+    <section>
+      <h2>Axes <span id="axwarn" class="warn" hidden>check calibration</span></h2>
+      <p class="muted small">Drag the ◆ anchors onto two known ticks per axis and type their values.</p>
+      <table class="axes">
+        <thead><tr><th></th><th>value 1</th><th>value 2</th><th>scale</th></tr></thead>
+        <tbody>
+          <tr><th>x</th><td><input id="xv0" type="text" inputmode="decimal"></td><td><input id="xv1" type="text" inputmode="decimal"></td>
+            <td><select id="xscale"><option>linear</option><option>log</option></select></td></tr>
+          <tr><th>y</th><td><input id="yv0" type="text" inputmode="decimal"></td><td><input id="yv1" type="text" inputmode="decimal"></td>
+            <td><select id="yscale"><option>linear</option><option>log</option></select></td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>Series <button id="addseries" class="btn small" title="New empty series">+ New</button></h2>
+      <ul id="series"></ul>
+      <label class="small"><input id="figcolors" type="checkbox"> Draw in the figure's own colours</label>
+    </section>
+
+    <section id="selbox">
+      <h2>Selection <span id="selcount" class="muted"></span></h2>
+      <div id="selinfo" class="small mono"></div>
+      <div class="row">
+        <select id="moveto"><option value="">Move to series…</option></select>
+        <button id="newfromsel" class="btn small">New series from selection</button>
+      </div>
+      <div class="row">
+        <button id="delsel" class="btn small">Delete</button>
+        <button id="adderr" class="btn small" title="Add error bars to the selected points, then drag their ends">Add error bars</button>
+        <button id="delerr" class="btn small">Remove error bars</button>
+      </div>
+    </section>
+
+    <section class="help small">
+      <h2>Keys</h2>
+      <dl>
+        <dt>V / A</dt><dd>select tool / add tool</dd>
+        <dt>drag empty</dt><dd>box select (Shift adds)</dd>
+        <dt>double-click</dt><dd>add a point to the active series</dd>
+        <dt>Del</dt><dd>delete selection</dd>
+        <dt>1–9</dt><dd>move selection to series n</dd>
+        <dt>arrows</dt><dd>nudge ½ px (Shift: 5 px)</dd>
+        <dt>wheel / space-drag</dt><dd>zoom / pan · 0 fits</dd>
+        <dt>Esc</dt><dd>clear selection</dd>
+      </dl>
+    </section>
+  </aside>
+</main>
+
+<footer id="status"><span id="coords"></span><span id="msg"></span></footer>
+<script src="/static/editor.js"></script>
+</body>
+</html>

@@ -23,7 +23,7 @@ publicly.
 
 0. **Benchmark and scoring**: done
 1. **Raster core**: working end to end, being tuned (see Stage 1 status)
-2. Editor: FastAPI backend + browser overlay editor, CSV/JSON export
+2. **Editor**: first version working (FastAPI backend + browser overlay editor, CSV/JSON export)
 3. Vector-PDF path (PyMuPDF drawing paths → exact coordinates)
 4. Optional Claude mode for hard figures (labels, legends, multi-panel)
 5. Hosting
@@ -47,13 +47,18 @@ bench/                benchmark
   baselines.py        oracle / noisy reference predictors
   overlay.py          draw truth/prediction on the image, contact sheets
   __main__.py         CLI
+editor/               browser editor
+  server.py           FastAPI app: upload, PDF page render, crop + digitize, save, export
+  project.py          project folders, pixels -> data, CSV
+  static/             index.html, editor.js, editor.css (no build step)
 tests/
 ```
 
 ## Setup
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install numpy scipy matplotlib pillow pytest opencv-python-headless rapidocr-onnxruntime
+python3 -m venv .venv && .venv/bin/pip install -e ".[dev,editor]"
+tools/fetch_models.sh        # optional: English/digits OCR model (see "OCR model" below)
 ```
 
 ## Benchmark usage
@@ -242,3 +247,52 @@ Still failing, by cost:
 Tools: `tools/series_sheet.py` (each predicted series in its own colour),
 `tools/missed_markers.py` (where vertices are missed: crowded vs free, by
 index along the series).
+
+## Stage 2: editor (2026-12-03)
+
+```bash
+.venv/bin/python -m editor          # http://127.0.0.1:8770
+```
+
+Open a PDF or image (or paste a screenshot / drop a file) → for a PDF pick the
+page → drag a box round the figure → **Digitize** → correct → **CSV** /
+**Project JSON**. Projects are saved as you edit (`projects/<id>/`, git-ignored)
+and listed on the start page.
+
+- The editor edits **pixel positions**; data values are recomputed from the
+  two anchors per axis on every save, so re-anchoring an axis moves the
+  numbers, not the markers. A project is the figure JSON with `pixels` and
+  `yerr_pixels` per series.
+- Overlay colours are a distinct palette per series (all-black PK figures
+  would otherwise be unreadable); "Draw in the figure's own colours" switches.
+- Select / drag points (error-bar ends move with them), box select, Delete,
+  1–9 or "Move to series" to reassign, "New series from selection",
+  double-click or the Add tool to add (a line series inserts the point where
+  it lengthens the path least), drag error-bar ends, add / remove bars, drag
+  the ◆ axis anchors and type their values, linear/log per axis, undo/redo,
+  arrow-key nudge, wheel zoom with pixelated view, space/right-drag pan, a 5×
+  loupe while dragging.
+- CSV: `series, x, y[, y_err_low, y_err_high]`, the bar ends as absolute values.
+
+Checked: API tests (upload, PDF page, crop, digitize, save, export, bad
+input, re-anchoring); in the browser, drag, reassign, add, delete, 4× undo
+(back to the exact original), box select, error-bar end, anchor drag, zoom,
+autosave, CSV.
+
+**PDF resolution matters.** PK figures rendered from their PDFs pass 10% /
+37% / 23% / 33% at 100 / 150 / 200 / 300 dpi (30 figures), and higher
+resolutions split curves into more spurious series (1.4× the true count at
+150 dpi, 2.1× at 300). Pages are rendered at 150 dpi. The pipeline should be
+made resolution-independent (or normalise the scale) before the vector-PDF
+stage.
+
+### OCR model
+
+RapidOCR ships PaddleOCR's PP-OCRv4 recognition model trained on Chinese +
+Latin text, which occasionally returns a CJK glyph for a tiny exponent. The
+English/digits PP-OCRv4 model (`tools/fetch_models.sh`, 7.7 MB, from
+RapidOCR's model repository) was tried on 2026-12-03 and is **worse** here:
+axes calibrated within 1% fall from 94.2% to 92.0% (synth_v1; PK 97.1% → 96.7%)
+because it drops small minus signs and decimal points ("−91.3" → "91.3",
+"0.4" → "04"), and it is ~20% slower. The bundled model stays the default;
+`PLOTDIG_OCR_MODEL=en` selects the English one.

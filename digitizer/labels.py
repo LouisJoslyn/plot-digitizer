@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from itertools import combinations
 
 import cv2
@@ -28,6 +29,7 @@ from .calibration import AxisCal
 from .image import ink
 
 _ENGINE = None
+MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
 
 
 def engine():
@@ -36,7 +38,16 @@ def engine():
         import os
         from rapidocr_onnxruntime import RapidOCR
         th = int(os.environ.get("PLOTDIG_OCR_THREADS", "-1"))  # 1 in parallel batch runs
-        _ENGINE = RapidOCR(intra_op_num_threads=th, inter_op_num_threads=1) if th > 0 else RapidOCR()
+        kw = dict(intra_op_num_threads=th, inter_op_num_threads=1) if th > 0 else {}
+        # Recognition model: RapidOCR's bundled Chinese+Latin PP-OCRv4 model by
+        # default. PLOTDIG_OCR_MODEL=en uses the English/digits model
+        # (tools/fetch_models.sh); measured 2026-12-03 it calibrates fewer axes
+        # (synth_v1 92.0% vs 94.2%): it drops small minus signs and decimal
+        # points, which matter more than the occasional CJK misread.
+        en = MODELS_DIR / "en_PP-OCRv4_rec_mobile.onnx"
+        if os.environ.get("PLOTDIG_OCR_MODEL", "ch") == "en" and en.exists():
+            kw["rec_model_path"] = str(en)
+        _ENGINE = RapidOCR(**kw)
         # Tick labels are short. RapidOCR pads every crop to >= 320 px wide
         # (6.7:1), wasting ~80% of the compute; the model takes any width.
         # A modest minimum keeps single-digit labels readable.

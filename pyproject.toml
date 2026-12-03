@@ -3,13 +3,14 @@ name = "plot-digitizer"
 version = "0.0.1"
 description = "Automated plot digitizer with an interactive correction editor"
 requires-python = ">=3.11"
-dependencies = ["numpy", "scipy", "matplotlib", "pillow"]
+dependencies = ["numpy", "scipy", "matplotlib", "pillow", "opencv-python-headless", "rapidocr-onnxruntime"]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+dev = ["pytest", "httpx"]
+editor = ["fastapi", "uvicorn[standard]", "python-multipart", "pypdfium2"]
 
 [tool.setuptools]
-packages = ["digitizer", "bench"]
+packages = ["digitizer", "bench", "editor"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -17,8 +17,11 @@ the editor's project file.
           "markers": true,                       # line kind: markers drawn on vertices
           "color": "#1f77b4",
           "points": [[x, y], ...],               # DATA coordinates
-          "yerr": [[low, high], ...]             # optional: error-bar ends per point,
-        }                                        #   absolute y values (null = no bar seen)
+          "yerr": [[low, high], ...],            # optional: error-bar ends per point,
+                                                 #   absolute y values (null = no bar seen)
+          "pixels": [[px, py], ...],             # digitizer output / editor: image coords
+          "yerr_pixels": [[y_top, y_bottom], ...]  # same bars in image rows
+        }
       ]
     }
 
@@ -64,6 +67,20 @@ def validate(fig: dict) -> None:
         for pt in s.get("points", []):
             if len(pt) != 2:
                 raise ValueError("points must be [x, y] pairs")
+
+
+def validate_editor(fig: dict) -> None:
+    """Checks for a project saved by the editor (pixels are what it edits)."""
+    validate(fig)
+    for s in fig["series"]:
+        px = s.get("pixels")
+        if px is None:
+            raise ValueError("series without pixels")
+        if any(len(p) != 2 or not all(isinstance(v, (int, float)) for v in p) for p in px):
+            raise ValueError("pixels must be [x, y] number pairs")
+        ye = s.get("yerr_pixels")
+        if ye is not None and len(ye) != len(px):
+            raise ValueError("yerr_pixels must have one entry per point")
 
 
 def axes_of(fig: dict) -> tuple[AxisCal, AxisCal] | None:

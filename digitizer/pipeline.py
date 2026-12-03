@@ -56,10 +56,13 @@ def digitize(path: str | Path, timings: bool = False) -> dict:
             "markers": bool(s.markers),
             "color": mcolors.to_hex(np.clip(s.color, 0, 1)),
             "points": pts.tolist(),
+            "pixels": px.tolist(),  # image coordinates; the editor edits these
         })
         if s.yerr_px is not None:  # error-bar ends as absolute y values (top of image = high y)
             lo = fy.cal.to_data(s.yerr_px[:, 1])
             hi = fy.cal.to_data(s.yerr_px[:, 0])
+            fig["series"][-1]["yerr_pixels"] = [[None if not np.isfinite(a) else float(a),
+                                                 None if not np.isfinite(b) else float(b)] for a, b in s.yerr_px]
             fig["series"][-1]["yerr"] = [[None if not np.isfinite(a) else float(a),
                                           None if not np.isfinite(b) else float(b)] for a, b in zip(lo, hi)]
     if timings:
