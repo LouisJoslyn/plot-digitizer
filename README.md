@@ -313,12 +313,19 @@ failing criterion; `tools/extras.py` describes the extra predicted series.
 | v16 / pk_v26 | scatter: split overlapping markers by coverage (add template placements while each explains ≥ 8% of the blob's ink not yet explained, until ≥ 97% is) instead of greedy correlation peaks, which suppressed the hidden neighbour | 48% (145, +7) / 27.1 | 21% / 62.8 |
 | v17 / pk_v27 | labels: faint superscripts read by a second look where an exponent sits (lower threshold, contrast stretched) when an axis is written as 10ⁿ; lost decimal points restored from the axis's shared format ("−890" → −89.0, not on plain-decade axes); fullwidth digits | 48% / 27.5 (calibration fails 29 → 25, series found 86% → 88%) | 21% / 62.8 |
 | v18 / pk_v28 | drop series of ≤ 3 points next to series at least twice as long (crossing offcuts, junk); simulated first on saved predictions: ≤ 3 gains the most without losing real series, ≥ 5 starts losing them | 49% (147) / 27.5 | 25% (30) / 63.1 |
+| v21 / pk_v31 | scatter no longer read as lines: marker chains need line ink between markers (≥ 25% of line width × visible link length; touching chains need ink outside the markers), and a large thin component counts as a line piece only if elongated or long (`x` / `+` markers are isotropic) | 50% (149) / 27.3 | 26% (31) / 63.2 |
 
 Why figures fail (v12 / pk_v22, first failing criterion): extra predicted
 series 61 / 50, low recall or coverage 51 / 19, calibration 29 / 6, a true
 series missed 18 / 15, low precision 4 / 5. Most extra series are pieces of
 real curves: split where same-colour cohorts cross or crowd (≈100 on PK),
 continuations not joined (≈60), duplicates (≈30).
+
+Pass rate by plot style (v18, synth): default 72%, every other style
+26–39%, seaborn "ticks" 9%; gray palettes 3/33 (PK 0/16); 4-series figures
+2/26. Joining x-disjoint curve pieces was simulated on saved predictions
+and gains only ~1 figure per set: failing figures nearly always have
+several problems at once.
 
 Scatter misses (v12, synth): 578 true points missed; 334 overlap a neighbour
 by more than half a marker, 150 touch one, 94 are isolated (whole series or

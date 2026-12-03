@@ -699,7 +699,8 @@ def _classify(mask, cw):
             ratio = float(np.sqrt(ev[1] / max(ev[0], 0.05)))
         else:
             ratio = 1.0
-        solid = extent >= max(15, 0.05 * cw) and extent * extent / max(area, 1) >= 5
+        # thin and large: a line piece, unless it is isotropic and short (x / + markers)
+        solid = extent >= max(15, 0.05 * cw) and extent * extent / max(area, 1) >= 5 and (ratio >= 2.0 or extent >= 0.12 * cw)
         dash = extent >= 4 and ratio >= 3.0
         if solid or dash:
             line_ids.append(i + 1)
@@ -1197,6 +1198,15 @@ def _chain_series(A, mask, color, cw, xa, ya, valid=None, clip=None, alpha=None)
     if not linked or n_linked < 0.6 * len(C):
         return None
     polys = [C[ch] for ch in linked]
+    # a scatter layer links touching markers but has no line ink between
+    # them: the ink outside the markers must be a fair share of what lines of
+    # this width along the links would leave (dashed and dotted lines too)
+    links = np.array([float(np.hypot(*(P[i + 1] - P[i]))) for P in polys for i in range(len(P) - 1)])
+    if np.median(links) < 2.5 * rm and float((mask & V0).sum()) < 0.15 * float(mask.sum()):
+        return None  # touching markers and hardly any ink outside them: a crowded scatter
+    vis = float(np.maximum(links - 2 * rm, 0).sum())
+    if vis > 0 and float((mask & V0).sum()) < 0.25 * max(lw, 1.0) * vis:
+        return None
     # the chains must explain the visible line ink (outside markers and
     # error-bar strips)
     ys, xs = np.nonzero(mask & V)
