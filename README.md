@@ -337,6 +337,12 @@ series apart only by marker shape. Changes from them, judged on overlays
   linkage) give one series per shape when chained links are not drawn: under
   30% of links have ink along their middle (fit-style chains 9–16%, drawn
   lines ≥ 40%). Fit lines beside markers are not emitted.
+- the editor keeps the axis that calibrated and still extracts the series
+  when the other fails (a panel sharing its x axis with the one below): the
+  user sets only the missing anchors (the JSON also had a NaN that broke the
+  response);
+- error bars beside fit lines must be thin stems (a fit line passing just
+  above a marker is no bar), and a triangle's apex is part of the marker.
 Still wrong on real figures: x labels rotated 45° (not read); a panel with no
 x labels of its own (shared axis); filled circles, squares and triangles of one
 size merge into one cluster; coloured markers with black outlines add a black

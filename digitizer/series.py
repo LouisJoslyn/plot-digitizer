@@ -934,7 +934,7 @@ def _shape_series(A, mask, color, cw, xa, ya, clip=None, alpha=None):
     for k in big:
         P = C[lab == k]
         P = P[np.argsort(P[:, 0], kind="stable")]
-        E = error_bars(L_alpha, blobs, P, rm, lw)
+        E = error_bars(L_alpha, full, P, rm, lw, stem=True)  # the whole outline: a triangle's apex is no bar
         rs = RawSeries("line", True, color, P + [xa, ya],
                        yerr_px=(E + ya) if np.isfinite(E).any() else None)
         # markers joined by their own line, or observations beside a fit
@@ -1307,13 +1307,16 @@ def extend_back(chain: np.ndarray, A: np.ndarray, rm: float, taken: np.ndarray,
     return np.array(pts)
 
 
-def error_bars(A: np.ndarray, B: np.ndarray, P: np.ndarray, rm: float, lw: float) -> np.ndarray:
+def error_bars(A: np.ndarray, B: np.ndarray, P: np.ndarray, rm: float, lw: float,
+               stem: bool = False) -> np.ndarray:
     """Vertical error-bar ends at each marker centre in P (crop coords).
 
     From the marker's edge, walk up (and down) a narrow strip at the marker's
     x while ink continues (faint ink counts: bars are often thinner than the
     lines); the first gap ends the bar (its cap, if any, is the last inked
     row). A bar shorter than a quarter marker radius is none.
+    stem=True (fit lines beside the markers): the bar must also be a thin
+    stem, not a line passing just above or below the marker.
     Returns (n, 2): top y, bottom y; nan where no bar."""
     h, w = A.shape
     half = max(1, int(np.ceil(lw / 2)))
@@ -1337,9 +1340,35 @@ def error_bars(A: np.ndarray, B: np.ndarray, P: np.ndarray, rm: float, lw: float
                     end, gap = y, 0
                 else:
                     gap += 1
-            if abs(end - edge) >= max(2, 0.25 * rm):
+            if abs(end - edge) >= max(2, 0.25 * rm) and (not stem or _stem(A, cx, edge, end, max(2 * lw + 2, rm))):
                 out[k, side] = end + (0.0 if step < 0 else 1.0)
     return out
+
+
+def _stem(A: np.ndarray, cx: float, edge: int, end: int, max_w: float) -> bool:
+    """An error bar is a thin vertical stem (its cap aside); a line crossing
+    the marker's column is wide in its rows."""
+    h, w = A.shape
+    x = int(np.clip(np.floor(cx), 0, w - 1))
+    lo, hi = sorted((edge, end))
+    rows = list(range(lo + 1, hi + 1)) if end > edge else list(range(lo, hi))
+    if end > edge:
+        rows = rows[:-3] if len(rows) > 4 else rows  # the cap
+    else:
+        rows = rows[3:] if len(rows) > 4 else rows
+    narrow = 0
+    for y in rows:
+        ink = A[y] > 0.15
+        if not ink[x]:
+            narrow += 1  # stem off by a pixel; gaps were bridged
+            continue
+        a = b = x
+        while a > 0 and ink[a - 1]:
+            a -= 1
+        while b < w - 1 and ink[b + 1]:
+            b += 1
+        narrow += (b - a + 1) <= max_w
+    return narrow >= max(1, 0.5 * len(rows))
 
 
 def _polyline_dist(points: np.ndarray, polys: list[np.ndarray]) -> np.ndarray:

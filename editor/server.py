@@ -132,7 +132,7 @@ def create_app(root: str | Path | None = None) -> FastAPI:
                 raise HTTPException(400, "crop is too small")
         img.crop(box).save(d / "figure.png")
         t0 = time.time()
-        fig = digitize(d / "figure.png")
+        fig = digitize(d / "figure.png", partial=True)
         fig["project"] = {"page": req.page, "crop": list(box), "digitized_s": round(time.time() - t0, 2),
                           "source": store.meta(pid)["source_name"]}
         _defaults(fig)
@@ -190,6 +190,7 @@ def _defaults(fig: dict) -> None:
     fig["axes"] = axes
     for s in fig["series"]:
         s.setdefault("pixels", [])
+    refresh(fig)  # values from the (partly placeholder) anchors
 
 
 def _flatten(img: Image.Image) -> Image.Image:

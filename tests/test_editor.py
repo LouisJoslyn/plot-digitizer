@@ -98,3 +98,17 @@ def test_example_project(client):
     assert len(body["figure"]["series"]) == 3
     assert client.get(f"/api/projects/{body['id']}/figure.png").status_code == 200
     assert client.post("/api/examples/..%2Fsecret").status_code == 404
+
+
+def test_partial_calibration_keeps_series(client, fig_set):
+    """x labels cropped away: the y axis and the series survive; only the x
+    anchors are left for the user (and the response is valid JSON)."""
+    d, truths = fig_set
+    t = truths[0]
+    png = (d / t["image"]["file"]).read_bytes()
+    pid = client.post("/api/projects", files={"file": ("pk.png", png, "image/png")}).json()["id"]
+    y_bottom = t["plot_area"][3]
+    fig = client.post(f"/api/projects/{pid}/digitize",
+                      json={"page": 0, "crop": [0, 0, t["image"]["width"], y_bottom + 3]}).json()
+    assert fig["axes"]["x"].get("unset") and not fig["axes"]["y"].get("unset")
+    assert fig["series"] and all(len(s["pixels"]) == len(s["points"]) for s in fig["series"])

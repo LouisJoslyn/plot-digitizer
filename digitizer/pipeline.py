@@ -61,7 +61,10 @@ def _calibrate(img: np.ndarray, area, fig: dict):
     return fx0, fy0
 
 
-def digitize(path: str | Path, timings: bool = False) -> dict:
+def digitize(path: str | Path, timings: bool = False, partial: bool = False) -> dict:
+    """Digitize a figure image. With partial=True (the editor), a figure whose
+    axes did not both calibrate still gets its series as pixels, and the axis
+    that did calibrate is kept: the user sets only the missing anchors."""
     path = Path(path)
     t = {"start": time.time()}
     img = load_rgb(path)
@@ -79,12 +82,15 @@ def digitize(path: str | Path, timings: bool = False) -> dict:
     t["calibrate"] = time.time()
     fig["diagnostics"]["calibration"] = {
         ax: {"labels": [(lb.text + (f"^{lb.sup}" if lb.sup else ""), lb.value, lb.pos, lb.pos_source) for lb in f.labels],
-             "inliers": f.n_inliers, "rms_px": f.rms_px}
+             "inliers": f.n_inliers, "rms_px": f.rms_px if np.isfinite(f.rms_px) else None}
         for ax, f in (("x", fx), ("y", fy))}
     if fx.cal is None or fy.cal is None:
         fig["diagnostics"]["error"] = "axis calibration failed"
-        return fig
-    fig["axes"] = {"x": fx.cal.to_dict(), "y": fy.cal.to_dict()}
+        if not partial:
+            return fig
+        fig["axes"] = {ax: f.cal.to_dict() for ax, f in (("x", fx), ("y", fy)) if f.cal is not None}
+    else:
+        fig["axes"] = {"x": fx.cal.to_dict(), "y": fy.cal.to_dict()}
 
     hs = [lb.main_box[3] - lb.main_box[1] for lb in fx.labels + fy.labels]
     text_h = float(np.median(hs)) if hs else 10.0
@@ -94,7 +100,10 @@ def digitize(path: str | Path, timings: bool = False) -> dict:
 
     for i, s in enumerate(raw):
         px = np.asarray(s.pixels, float)
-        pts = np.column_stack([fx.cal.to_data(px[:, 0]), fy.cal.to_data(px[:, 1])])
+        if fx.cal is not None and fy.cal is not None:
+            pts = np.column_stack([fx.cal.to_data(px[:, 0]), fy.cal.to_data(px[:, 1])])
+        else:  # partial: values come once the user sets the missing anchors
+            pts = np.full((len(px), 2), np.nan)
         fig["series"].append({
             "name": f"Series {i + 1}",
             "kind": s.kind,
@@ -103,7 +112,7 @@ def digitize(path: str | Path, timings: bool = False) -> dict:
             "points": pts.tolist(),
             "pixels": px.tolist(),  # image coordinates; the editor edits these
         })
-        if s.yerr_px is not None:
+        if s.yerr_px is not None and fy.cal is not None:
   # error-bar ends as absolute y values (top of image = high y)
             lo = fy.cal.to_data(s.yerr_px[:, 1])
             hi = fy.cal.to_data(s.yerr_px[:, 0])
