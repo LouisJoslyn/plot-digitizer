@@ -335,6 +335,12 @@ def find_markers(A: np.ndarray, blobs: np.ndarray, min_rel: float = 0.3,
             centres.append((sl[1].start + cx, cy))
             continue
         wide = pairs and (bw > 1.4 * tw or bh > 1.4 * th) and k >= 1.2  # two markers side by side
+        if pairs and k >= 1.12 and min(sub.shape) >= 3:
+            many = _cover(sub, tmpl, int(np.ceil(k)) + 1)  # overlapping markers of one shape
+            if many is not None:
+                for x, y in many:
+                    centres.append((sl[1].start + x, sl[0].start + y))
+                continue
         if (k < 1.6 and not wide) or min(sub.shape) < 3:
             cx, cy = _subpixel_center(sub)
             centres.append((sl[1].start + cx, sl[0].start + cy))
@@ -356,6 +362,46 @@ def find_markers(A: np.ndarray, blobs: np.ndarray, min_rel: float = 0.3,
         for x, y in found:
             centres.append((sl[1].start + x - pad + tcx, sl[0].start + y - pad + tcy))
     return centres, typical
+
+
+def _cover(sub: np.ndarray, tmpl: np.ndarray, n_max: int):
+    """Split a blob of overlapping copies of the template: add placements
+    (best template matches) while each explains a clear share of ink that the
+    others leave, until nearly all ink is explained. Returns centres (blob
+    coords) or None when one placement already explains the blob."""
+    th, tw = tmpl.shape
+    pad = max(th, tw)
+    region = np.pad(sub.astype(np.float32), pad)
+    ink = region > 0.3
+    total = max(float(ink.sum()), 1.0)
+    foot = cv2.dilate((tmpl > 0.3).astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+    res = cv2.matchTemplate(region, tmpl, cv2.TM_CCORR_NORMED)
+    ys, xs = np.nonzero(res > 0.45)
+    if len(xs) == 0:
+        return None
+    order = np.argsort(-res[ys, xs])[:400]
+    cand = list(zip(xs[order], ys[order]))
+    m = np.zeros_like(ink)
+    locs, cov = [], 0.0
+    for _ in range(n_max):
+        best, bg = None, 0.0
+        for x, y in cand:
+            win = ink[y:y + th, x:x + tw] & foot & ~m[y:y + th, x:x + tw]
+            g = win.sum() / total
+            if g > bg + 1e-9:
+                best, bg = (x, y), g
+        if best is None or (locs and bg < 0.08):
+            break
+        x, y = best
+        m[y:y + th, x:x + tw] |= foot
+        locs.append(best)
+        cov += bg
+        if cov >= 0.97:
+            break
+    if len(locs) < 2 or cov < 0.93:
+        return None
+    tcx, tcy = _subpixel_center(tmpl)
+    return [(x - pad + tcx, y - pad + tcy) for x, y in locs]
 
 
 # --------------------------------------------------------------------------

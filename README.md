@@ -310,6 +310,7 @@ failing criterion; `tools/extras.py` describes the extra predicted series.
 | v11 / pk_v21 | baseline (round 2 code) | 45% / 27.1 | 21% / 68.1 |
 | v12 / pk_v22 | drop a series lying on top of a longer one (light marker faces, marker chain + its line traced twice) | 46% / 27.1 | 21% / 62.8 |
 | v15 / pk_v25 | scatter layers: single-marker size from the small end of the blob sizes (when many markers touch, the median blob is a pair) and split blobs much wider/taller than one marker | 46% (138, +1) / 27.3 | 21% / 62.8 |
+| v16 / pk_v26 | scatter: split overlapping markers by coverage (add template placements while each explains ≥ 8% of the blob's ink not yet explained, until ≥ 97% is) instead of greedy correlation peaks, which suppressed the hidden neighbour | 48% (145, +7) / 27.1 | 21% / 62.8 |
 
 Why figures fail (v12 / pk_v22, first failing criterion): extra predicted
 series 61 / 50, low recall or coverage 51 / 19, calibration 29 / 6, a true
