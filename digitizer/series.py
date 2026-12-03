@@ -567,6 +567,17 @@ def _postprocess(series: list[RawSeries], cw: float) -> list[RawSeries]:
     return merged
 
 
+def _drop_fragments(series: list[RawSeries], max_n: int = 3) -> list[RawSeries]:
+    """Series of <= 3 points next to much longer ones are almost always pieces
+    of a real curve cut off at a crossing, or junk (benchmark: dropping them
+    gains more figures than it loses). The editor's add tool recovers a
+    genuinely short series faster than deleting junk."""
+    if len(series) < 2:
+        return series
+    longest = max(len(s.pixels) for s in series)
+    return [s for s in series if len(s.pixels) > max_n or longest < 2 * max(len(s.pixels), 1)]
+
+
 def _drop_duplicates(series: list[RawSeries], cw: float) -> list[RawSeries]:
     """A series lying on top of a longer one is the same data seen twice:
     light marker faces form their own colour layer, a marker chain and the
@@ -634,6 +645,7 @@ def extract_series(img: np.ndarray, area: PlotArea, text_h: float = 10.0) -> tup
         clip = (area.x0 - xa, area.y0 - ya, area.x1 - xa, area.y1 - ya)  # axes box, crop coords
         out.extend(_layer_series(A, mask, L.color, cw, xa, ya, valid, clip, L.alpha))
     out = _postprocess(out, cw)
+    out = _drop_fragments(out)
     legends_img = [(x0 + xa, y0 + ya, x1 + xa, y1 + ya) for x0, y0, x1, y1 in legends]
     return out, legends_img
 
