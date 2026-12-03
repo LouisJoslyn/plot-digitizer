@@ -4,96 +4,138 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Plot digitizer</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232f4f4a'/%3E%3Cpath d='M7 23l6-7 5 4 7-10' stroke='%23f4f1ea' stroke-width='2.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/editor.css">
 </head>
 <body>
 <header id="bar">
-  <strong class="brand">Plot digitizer</strong>
-  <label class="btn" title="Open a PDF, PNG or JPG (or paste / drop one)">Open…<input id="file" type="file" accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.bmp,.webp" hidden></label>
-  <span id="pagebox" hidden>Page <button id="prevpage" class="btn small">‹</button> <input id="page" type="number" min="1" value="1"> / <span id="npages">1</span> <button id="nextpage" class="btn small">›</button></span>
-  <span class="sep"></span>
-  <span id="cropbar" hidden>
-    <span class="hint">Drag a box round the figure (or leave it for the whole page)</span>
-    <button id="digitize" class="btn primary">Digitize</button>
-  </span>
-  <span id="editbar" hidden>
-    <span class="tools" role="group" aria-label="Tool">
-      <button class="btn tool" data-tool="select" title="Select / drag (V)">Select</button>
-      <button class="btn tool" data-tool="add" title="Add points to the active series (A)">Add</button>
-    </span>
-    <button id="undo" class="btn" title="Undo (Ctrl/⌘ Z)">Undo</button>
-    <button id="redo" class="btn" title="Redo (Shift Ctrl/⌘ Z)">Redo</button>
-    <button id="recrop" class="btn" title="Choose a different region and digitize again">Re-crop…</button>
-    <span class="sep"></span>
-    <a id="csv" class="btn" download>CSV</a>
-    <a id="json" class="btn" download>Project JSON</a>
-    <span id="saved" class="muted"></span>
-  </span>
+  <a class="brand" href="#" title="Start page">
+    <svg viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><rect width="32" height="32" rx="8" fill="currentColor"/><path d="M7 23l6-7 5 4 7-10" stroke="#f4f1ea" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span>Plot digitizer</span>
+  </a>
+  <ol id="steps" aria-label="Progress" hidden>
+    <li data-step="load">Load</li>
+    <li data-step="crop">Frame</li>
+    <li data-step="edit">Review &amp; export</li>
+  </ol>
+  <span class="grow"></span>
+  <span id="saved" class="muted small"></span>
+  <label class="btn ghost" title="Open a PDF, PNG or JPG">Open file<input id="file" type="file" accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.bmp,.webp" hidden></label>
 </header>
 
 <main>
-  <section id="view" tabindex="0">
+  <section id="view" tabindex="0" aria-label="Figure">
     <div id="stage">
       <img id="img" alt="" draggable="false">
       <svg id="ov" xmlns="http://www.w3.org/2000/svg"></svg>
     </div>
-    <canvas id="loupe" width="160" height="160" hidden></canvas>
+
+    <!-- step 2: frame the figure -->
+    <div id="cropbar" class="floating" hidden>
+      <div class="floating-text">
+        <strong>Frame the figure</strong>
+        <span class="muted">Drag a box around one plot, including its axis labels.</span>
+      </div>
+      <span id="pagebox" hidden><button id="prevpage" class="btn icon" title="Previous page">‹</button><span class="pageno">Page <input id="page" type="number" min="1" value="1"> of <span id="npages">1</span></span><button id="nextpage" class="btn icon" title="Next page">›</button></span>
+      <button id="digitize" class="btn primary">Digitize <span class="kbd">↵</span></button>
+    </div>
+
+    <!-- step 3: tools -->
+    <div id="editbar" class="floating tools-float" hidden>
+      <span class="seg" role="group" aria-label="Tool">
+        <button class="btn tool" data-tool="select" title="Select and move points (V)">Select</button>
+        <button class="btn tool" data-tool="add" title="Click to add points to the active series (A)">Add points</button>
+      </span>
+      <span class="divider"></span>
+      <button id="undo" class="btn icon" title="Undo (⌘Z)"><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><path d="M7 5L3.5 8.5 7 12M4 8.5h8a4 4 0 010 8H9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <button id="redo" class="btn icon" title="Redo (⇧⌘Z)"><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><path d="M13 5l3.5 3.5L13 12M16 8.5H8a4 4 0 000 8h3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <button id="fitbtn" class="btn icon" title="Fit to window (0)"><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><path d="M3 7.5V3h4.5M17 7.5V3h-4.5M3 12.5V17h4.5M17 12.5V17h-4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <span class="divider"></span>
+      <button id="recrop" class="btn ghost" title="Choose a different region and digitize again">Re-frame</button>
+    </div>
+
+    <canvas id="loupe" width="168" height="168" hidden></canvas>
     <div id="busy" hidden><div class="spinner"></div><span id="busytext">Digitizing…</span></div>
+
+    <!-- step 1: load -->
     <div id="start">
-      <h1>Digitize a plot</h1>
-      <p>Open a paper PDF or an image, paste a screenshot (⌘/Ctrl V), or drop a file here.</p>
-      <div id="recent"></div>
+      <div class="hero">
+        <h1>Turn a plot back into numbers.</h1>
+        <p class="lede">Load a figure: the points, curves and error bars are found for you. Check them, fix what's off, export a CSV.</p>
+        <label id="drop" class="drop">
+          <input id="file2" type="file" accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.bmp,.webp" hidden>
+          <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path d="M12 16V4m0 0l-4 4m4-4l4 4M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span class="drop-main">Drop a PDF or image here, or <u>browse</u></span>
+          <span class="muted small">You can also paste a screenshot with ⌘V / Ctrl V</span>
+        </label>
+        <ol class="how">
+          <li><b>1</b><span>Load a paper PDF, PNG or JPG</span></li>
+          <li><b>2</b><span>Frame the plot you want</span></li>
+          <li><b>3</b><span>Review, correct, export</span></li>
+        </ol>
+        <div id="recent"></div>
+      </div>
     </div>
   </section>
 
   <aside id="panel" hidden>
-    <section>
-      <h2>Axes <span id="axwarn" class="warn" hidden>check calibration</span></h2>
-      <p class="muted small">Drag the ◆ anchors onto two known ticks per axis and type their values.</p>
-      <table class="axes">
-        <thead><tr><th></th><th>value 1</th><th>value 2</th><th>scale</th></tr></thead>
-        <tbody>
-          <tr><th>x</th><td><input id="xv0" type="text" inputmode="decimal"></td><td><input id="xv1" type="text" inputmode="decimal"></td>
-            <td><select id="xscale"><option>linear</option><option>log</option></select></td></tr>
-          <tr><th>y</th><td><input id="yv0" type="text" inputmode="decimal"></td><td><input id="yv1" type="text" inputmode="decimal"></td>
-            <td><select id="yscale"><option>linear</option><option>log</option></select></td></tr>
-        </tbody>
-      </table>
+    <section id="exportbox">
+      <div class="row tight">
+        <a id="csv" class="btn primary wide" download>Download CSV</a>
+        <a id="json" class="btn ghost" download title="Project file: reopen and edit later">Project</a>
+      </div>
+      <p id="summary" class="muted small"></p>
     </section>
 
     <section>
-      <h2>Series <button id="addseries" class="btn small" title="New empty series">+ New</button></h2>
+      <h2>Axes <span id="axwarn" class="badge warn" hidden>check</span></h2>
+      <p class="muted small">Two reference ticks per axis. Drag the ◆ markers onto ticks, then type their values.</p>
+      <div class="axes">
+        <span class="axname">x</span>
+        <input id="xv0" type="text" inputmode="decimal" aria-label="x value at first anchor">
+        <input id="xv1" type="text" inputmode="decimal" aria-label="x value at second anchor">
+        <select id="xscale" aria-label="x scale"><option>linear</option><option>log</option></select>
+        <span class="axname">y</span>
+        <input id="yv0" type="text" inputmode="decimal" aria-label="y value at first anchor">
+        <input id="yv1" type="text" inputmode="decimal" aria-label="y value at second anchor">
+        <select id="yscale" aria-label="y scale"><option>linear</option><option>log</option></select>
+      </div>
+    </section>
+
+    <section>
+      <h2>Series <button id="addseries" class="btn ghost small" title="New empty series">+ New</button></h2>
       <ul id="series"></ul>
-      <label class="small"><input id="figcolors" type="checkbox"> Draw in the figure's own colours</label>
+      <label class="check small"><input id="figcolors" type="checkbox"> Draw in the figure's own colours</label>
     </section>
 
     <section id="selbox">
-      <h2>Selection <span id="selcount" class="muted"></span></h2>
+      <h2>Selection <span id="selcount" class="muted small"></span></h2>
       <div id="selinfo" class="small mono"></div>
+      <select id="moveto" class="wide"><option value="">Move to series…</option></select>
       <div class="row">
-        <select id="moveto"><option value="">Move to series…</option></select>
-        <button id="newfromsel" class="btn small">New series from selection</button>
+        <button id="newfromsel" class="btn ghost small">Make new series</button>
+        <button id="delsel" class="btn ghost small danger">Delete</button>
       </div>
       <div class="row">
-        <button id="delsel" class="btn small">Delete</button>
-        <button id="adderr" class="btn small" title="Add error bars to the selected points, then drag their ends">Add error bars</button>
-        <button id="delerr" class="btn small">Remove error bars</button>
+        <button id="adderr" class="btn ghost small" title="Add error bars to the selected points, then drag their ends">Add error bars</button>
+        <button id="delerr" class="btn ghost small">Remove error bars</button>
       </div>
     </section>
 
-    <section class="help small">
-      <h2>Keys</h2>
+    <details class="help small">
+      <summary>Shortcuts</summary>
       <dl>
-        <dt>V / A</dt><dd>select tool / add tool</dd>
-        <dt>drag empty</dt><dd>box select (Shift adds)</dd>
-        <dt>double-click</dt><dd>add a point to the active series</dd>
-        <dt>Del</dt><dd>delete selection</dd>
-        <dt>1–9</dt><dd>move selection to series n</dd>
-        <dt>arrows</dt><dd>nudge ½ px (Shift: 5 px)</dd>
-        <dt>wheel / space-drag</dt><dd>zoom / pan · 0 fits</dd>
-        <dt>Esc</dt><dd>clear selection</dd>
+        <dt>click · drag</dt><dd>select · move a point</dd>
+        <dt>drag on empty</dt><dd>select an area (⇧ adds)</dd>
+        <dt>double-click</dt><dd>add a point</dd>
+        <dt>⌫</dt><dd>delete selection</dd>
+        <dt>1 – 9</dt><dd>move selection to series n</dd>
+        <dt>arrows</dt><dd>nudge ½ px (⇧ 5 px)</dd>
+        <dt>scroll · space-drag</dt><dd>zoom · pan</dd>
+        <dt>0</dt><dd>fit to window</dd>
+        <dt>⌘Z · ⇧⌘Z</dt><dd>undo · redo</dd>
       </dl>
-    </section>
+    </details>
   </aside>
 </main>
 

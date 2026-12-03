@@ -7,7 +7,7 @@
 
 const $ = (id) => document.getElementById(id);
 const SVGNS = "http://www.w3.org/2000/svg";
-const PALETTE = ["#1f77b4", "#d62728", "#2ca02c", "#9467bd", "#ff7f0e", "#17becf", "#8c564b", "#e377c2", "#bcbd22", "#7f7f7f"];
+const PALETTE = ["#2f6f8f", "#c0573e", "#3f8a5a", "#8a5aa8", "#d19a2e", "#2a9d9a", "#8c6a4f", "#c45f92", "#6b7f2a", "#5d6b73"];
 
 const S = {
   pid: null, meta: null, pages: 1, page: 0,
@@ -129,16 +129,22 @@ async function save() {
 async function flushSave() { if (S.saving) await S.saving.catch(() => {}); return save(); }
 
 // -- modes --------------------------------------------------------------------------
+function setStep(mode) {
+  const order = ["load", "crop", "edit"], i = order.indexOf(mode === "start" ? "load" : mode);
+  $("steps").hidden = mode === "start";
+  document.querySelectorAll("#steps li").forEach((li, j) => { li.className = j < i ? "done" : j === i ? "now" : ""; });
+  view.className = view.className.replace(/\bmode-\w+/g, "").trim() + " mode-" + mode;
+}
 function showStart() {
-  S.mode = "start"; S.pid = null;
+  S.mode = "start"; S.pid = null; setStep("start"); $("saved").textContent = ""; $("coords").textContent = "";
   $("start").hidden = false; $("panel").hidden = true; $("cropbar").hidden = true; $("editbar").hidden = true; $("pagebox").hidden = true;
   $("stage").hidden = true;
   api("GET", "/api/projects").then((list) => {
-    $("recent").innerHTML = list.length ? "<strong>Recent</strong>" : "";
+    $("recent").innerHTML = list.length ? "<h3>Recent</h3>" : "";
     for (const p of list) {
       const a = document.createElement("a");
       a.href = "#p=" + p.id;
-      a.innerHTML = `<span></span><span class="muted"></span>`;
+      a.innerHTML = `<span class="rname"></span><span class="rmeta"></span>`;
       a.children[0].textContent = p.source_name;
       a.children[1].textContent = (p.digitized ? "" : "not digitized · ") + new Date(p.modified * 1000).toLocaleString();
       $("recent").appendChild(a);
@@ -147,8 +153,8 @@ function showStart() {
 }
 
 function enterCrop() {
-  S.mode = "crop";
-  S.sel.clear();
+  S.mode = "crop"; setStep("crop");
+  S.sel.clear(); $("saved").textContent = "";
   $("start").hidden = true; $("panel").hidden = true; $("editbar").hidden = true; $("cropbar").hidden = false;
   $("pagebox").hidden = S.pages <= 1;
   $("npages").textContent = S.pages; $("page").max = S.pages; $("page").value = S.page + 1;
@@ -168,7 +174,7 @@ function loadFigure(fig) {
   S.crop = fig.project && fig.project.crop;
   S.active = Math.min(S.active, Math.max(0, S.series.length - 1));
   S.sel.clear();
-  S.mode = "edit";
+  S.mode = "edit"; setStep("edit");
   $("start").hidden = true; $("cropbar").hidden = true; $("pagebox").hidden = true; $("editbar").hidden = false; $("panel").hidden = false;
   $("csv").href = `/api/projects/${S.pid}/export.csv`;
   $("json").href = `/api/projects/${S.pid}/export.json`;
@@ -199,8 +205,10 @@ function applyView() {
 function fit() {
   const r = $("view").getBoundingClientRect();
   if (!S.W) return;
-  S.scale = Math.min(r.width / S.W, r.height / S.H) * 0.94;
-  S.tx = (r.width - S.W * S.scale) / 2; S.ty = (r.height - S.H * S.scale) / 2;
+  // leave room for the floating bars (top in review, bottom when framing)
+  const top = S.mode === "edit" ? 64 : 24, bot = S.mode === "crop" ? 90 : 24, side = 28;
+  S.scale = Math.min((r.width - 2 * side) / S.W, (r.height - top - bot) / S.H);
+  S.tx = (r.width - S.W * S.scale) / 2; S.ty = top + (r.height - top - bot - S.H * S.scale) / 2;
   applyView();
 }
 function toImg(e) {
@@ -224,6 +232,8 @@ function render() {
   if (S.mode === "crop") {
     if (S.crop) {
       const [x0, y0, x1, y1] = S.crop;
+      const lx = Math.min(x0, x1), hx = Math.max(x0, x1), ly = Math.min(y0, y1), hy = Math.max(y0, y1);
+      el("path", { class: "cropshade", "fill-rule": "evenodd", d: `M0 0H${S.W}V${S.H}H0Z M${lx} ${ly}V${hy}H${hx}V${ly}Z` }, ov);
       el("rect", { class: "crop", x: Math.min(x0, x1), y: Math.min(y0, y1), width: Math.abs(x1 - x0), height: Math.abs(y1 - y0) }, ov);
     }
     return;
@@ -255,20 +265,23 @@ function render() {
     });
   });
 
-  // axis anchors with guide lines across the plot area
+  // axis anchors: inside the plot frame (outside they hide the figure's own
+  // tick labels), a guide line through the plot, the value in a pill
   for (const ax of ["x", "y"]) {
     const c = S.fig.axes[ax];
-    const col = calOk(c) && !c.unset ? "#1f6feb" : "#b42318";
+    const col = calOk(c) && !c.unset ? "#2f4f4a" : "#b5543c";
     for (const k of ["0", "1"]) {
       const p = c["p" + k];
-      const [x, y] = ax === "x" ? [p, pa[3]] : [pa[0], p];
-      if (ax === "x") el("line", { class: "guide", x1: p, x2: p, y1: pa[1], y2: pa[3] + 14 * u, stroke: col }, ov);
-      else el("line", { class: "guide", y1: p, y2: p, x1: pa[0] - 14 * u, x2: pa[2], stroke: col }, ov);
-      const d = 7 * u;
-      const [ax0, ay0] = ax === "x" ? [x, y + 14 * u] : [x - 14 * u, y];
-      el("path", { class: "anchor " + ax, d: `M${ax0} ${ay0 - d}L${ax0 + d} ${ay0}L${ax0} ${ay0 + d}L${ax0 - d} ${ay0}Z`, fill: col, stroke: "#fff", "stroke-width": 1, "data-a": ax + k }, ov);
-      const t = el("text", { x: ax0 + (ax === "x" ? -3 * u : -22 * u), y: ay0 + (ax === "x" ? 20 * u : 4 * u), "font-size": 11 * u, fill: col, "pointer-events": "none" }, ov);
-      t.textContent = fmt(c["v" + k]);
+      if (ax === "x") el("line", { class: "guide", x1: p, x2: p, y1: pa[1], y2: pa[3], stroke: col }, ov);
+      else el("line", { class: "guide", y1: p, y2: p, x1: pa[0], x2: pa[2], stroke: col }, ov);
+      const d = 6.5 * u;
+      const [ax0, ay0] = ax === "x" ? [p, pa[3] - 12 * u] : [pa[0] + 12 * u, p];
+      const label = fmt(c["v" + k]), tw = (label.length * 6.2 + 10) * u, th = 16 * u;
+      const [lx, ly] = ax === "x" ? [ax0 - tw / 2, ay0 - d - 4 * u - th] : [ax0 + d + 4 * u, ay0 - th / 2];
+      el("rect", { x: lx, y: ly, width: tw, height: th, rx: 8 * u, fill: col, "fill-opacity": 0.92, "pointer-events": "none" }, ov);
+      const t = el("text", { x: lx + tw / 2, y: ly + th / 2 + 3.8 * u, "text-anchor": "middle", "font-size": 10.5 * u, fill: "#fff", "font-family": "ui-monospace, Menlo, monospace", "pointer-events": "none" }, ov);
+      t.textContent = label;
+      el("path", { class: "anchor " + ax, d: `M${ax0} ${ay0 - d}L${ax0 + d} ${ay0}L${ax0} ${ay0 + d}L${ax0 - d} ${ay0}Z`, fill: col, stroke: "#fff", "stroke-width": 1.5, "data-a": ax + k }, ov);
     }
   }
   if (drag && drag.kind === "box") {
@@ -286,7 +299,7 @@ function loupe(x, y) {
   ctx.imageSmoothingEnabled = false;
   ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
   ctx.drawImage($("img"), x - half, y - half, 2 * half, 2 * half, 0, 0, c.width, c.height);
-  ctx.strokeStyle = "rgba(255,122,0,.9)"; ctx.lineWidth = 1;
+  ctx.strokeStyle = "rgba(224,122,46,.95)"; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(c.width / 2, 0); ctx.lineTo(c.width / 2, c.height); ctx.moveTo(0, c.height / 2); ctx.lineTo(c.width, c.height / 2); ctx.stroke();
 }
 
@@ -304,7 +317,7 @@ function seriesPanel() {
   S.series.forEach((s, i) => {
     const li = document.createElement("li");
     li.className = (i === S.active ? "active " : "") + (s.hidden ? "hidden" : "");
-    li.innerHTML = `<span class="sw"></span><input class="name"><select><option value="scatter">scatter</option><option value="line">line</option></select><span class="n"></span><span><button class="eye" title="Show / hide">◐</button><button class="del" title="Delete series">✕</button></span>`;
+    li.innerHTML = `<span class="sw"></span><input class="name"><select><option value="scatter">scatter</option><option value="line">line</option></select><span class="n"></span><span class="acts"><button class="eye" title="Show / hide">◐</button><button class="del" title="Delete series">✕</button></span>`;
     li.querySelector(".sw").style.background = colorOf(s, i);
     li.querySelector(".sw").title = `figure colour ${s.color}` + (i < 9 ? ` · key ${i + 1}` : "");
     const name = li.querySelector(".name"); name.value = s.name;
@@ -321,6 +334,8 @@ function seriesPanel() {
     li.onclick = (e) => { if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return; S.active = i; seriesPanel(); render(); };
     ul.appendChild(li);
   });
+  const npts = S.series.reduce((a, s) => a + s.pts.length, 0);
+  $("summary").textContent = `${S.series.length} series · ${npts} points` + (S.fig.project && S.fig.project.source ? ` · ${S.fig.project.source}` : "");
   const mv = $("moveto");
   mv.innerHTML = `<option value="">Move to series…</option>` + S.series.map((s, i) => `<option value="${i}"></option>`).join("");
   S.series.forEach((s, i) => { mv.options[i + 1].textContent = `${i + 1}. ${s.name}`; });
@@ -533,6 +548,7 @@ view.addEventListener("wheel", (e) => {
 document.addEventListener("keydown", (e) => {
   const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName);
   if (e.key === " " && !typing) { spaceDown = true; view.classList.add("pan"); e.preventDefault(); return; }
+  if (!typing && S.mode === "crop" && e.key === "Enter") { e.preventDefault(); runDigitize(); return; }
   if (typing || S.mode !== "edit") return;
   const mod = e.metaKey || e.ctrlKey;
   if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
@@ -557,19 +573,21 @@ document.addEventListener("keyup", (e) => { if (e.key === " ") { spaceDown = fal
 
 function setTool(t) {
   S.tool = t;
+  view.classList.toggle("tool-add", t === "add");
   document.querySelectorAll(".tool").forEach((b) => b.classList.toggle("on", b.dataset.tool === t));
 }
 
 // -- controls ---------------------------------------------------------------------------------------
-$("file").onchange = (e) => { upload(e.target.files[0]); e.target.value = ""; };
+for (const id of ["file", "file2"]) $(id).onchange = (e) => { upload(e.target.files[0]); e.target.value = ""; };
+$("fitbtn").onclick = () => { fit(); render(); };
 document.addEventListener("paste", (e) => {
   if (["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
   const f = [...(e.clipboardData.files || [])][0];
   if (f) { e.preventDefault(); upload(f); }
 });
-view.addEventListener("dragover", (e) => { e.preventDefault(); $("start").classList.add("drop"); });
-view.addEventListener("dragleave", () => $("start").classList.remove("drop"));
-view.addEventListener("drop", (e) => { e.preventDefault(); $("start").classList.remove("drop"); upload(e.dataTransfer.files[0]); });
+view.addEventListener("dragover", (e) => { e.preventDefault(); $("drop").classList.add("over"); });
+view.addEventListener("dragleave", () => $("drop").classList.remove("over"));
+view.addEventListener("drop", (e) => { e.preventDefault(); $("drop").classList.remove("over"); upload(e.dataTransfer.files[0]); });
 
 function gotoPage(n) {
   S.page = Math.max(0, Math.min(S.pages - 1, n)); S.crop = null; enterCrop();
@@ -596,7 +614,8 @@ for (const ax of ["x", "y"]) {
   for (const k of ["0", "1"]) {
     $(ax + "v" + k).onchange = (e) => {
       const v = parseFloat(e.target.value.replace(/[,\s]/g, "").replace("−", "-"));
-      if (!isFinite(v)) { msg("Not a number: " + e.target.value, true); axesPanel(); return; }
+      if (!isFinite(v)) { msg("Not a number: " + e.target.value, true); e.target.classList.add("bad"); return; }
+      e.target.classList.remove("bad");
       pushUndo(); S.fig.axes[ax]["v" + k] = v; delete S.fig.axes[ax].unset; changed(); axesPanel(); render();
     };
   }
