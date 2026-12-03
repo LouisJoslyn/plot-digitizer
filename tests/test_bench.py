@@ -128,3 +128,13 @@ def test_hidden_points_are_optional():
     assert m["precision"] == 1.0 and m["edits"] == 0
     junk = np.vstack([true[3:], [[0.5, 0.5]]])  # junk point (e.g. a legend marker)
     assert score_points(junk, true, hidden=hidden)["edits"] == 1
+
+
+def test_score_points_far_extra_point_does_not_shift_pairs():
+    # two truths share one nearby prediction; a far extra prediction must not
+    # pull the correct pairs along a chain onto their neighbours
+    true = np.array([[0.01, 0.171], [0.019, 0.182], [0.039, 0.175], [0.077, 0.148],
+                     [0.154, 0.119], [0.231, 0.098], [0.463, 0.063]])
+    pred = np.array([[0.034, 0.18], [0.078, 0.152], [0.153, 0.12], [0.232, 0.097],
+                     [0.461, 0.064], [0.487, 0.137], [0.802, 0.954], [0.916, 0.051]])
+    assert score_points(pred, true)["hits"] == 5

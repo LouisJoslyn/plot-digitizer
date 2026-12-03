@@ -88,6 +88,14 @@ def occluded(frac: np.ndarray, truth: dict, pad: float = 0.01) -> np.ndarray:
             & (frac[:, 1] >= y0 - pad) & (frac[:, 1] <= y1 + pad))
 
 
+def _assign(D: np.ndarray, tol: float):
+    """One-to-one pairing that first maximises the pairs within tol, then
+    minimises their distance. (A plain min-sum assignment lets one far extra
+    point shift a whole run of correct pairs onto their neighbours.)"""
+    big = 1.0 + float(D.shape[0] + D.shape[1]) * tol
+    return linear_sum_assignment(np.where(D <= tol, D, big + D))
+
+
 def score_points(pred: np.ndarray, true: np.ndarray, tol: float = TOL, hidden: np.ndarray | None = None) -> dict:
     """One-to-one matching of discrete points.
 
@@ -99,7 +107,7 @@ def score_points(pred: np.ndarray, true: np.ndarray, tol: float = TOL, hidden: n
         n_t = len(true)
         if len(pred) and n_t:
             D = np.linalg.norm(true[:, None, :] - pred[None, :, :], axis=2)
-            r, c = linear_sum_assignment(D)
+            r, c = _assign(D, tol)
             used = c[hidden[r] & (D[r, c] <= tol)]  # predictions that found a hidden point
             pred = np.delete(pred, used, axis=0)
         true = true[~hidden]
@@ -108,7 +116,7 @@ def score_points(pred: np.ndarray, true: np.ndarray, tol: float = TOL, hidden: n
         return {"n_true": n_t, "n_pred": n_p, "hits": 0, "recall": 0.0 if n_t else 1.0,
                 "precision": 0.0 if n_p else 1.0, "edits": max(n_t, n_p), **_stats(np.array([]))}
     D = np.linalg.norm(true[:, None, :] - pred[None, :, :], axis=2)
-    r, c = linear_sum_assignment(D)
+    r, c = _assign(D, tol)
     d = D[r, c]
     hit = d <= tol
     # Editor actions needed to fix this series: drag each paired point that is
@@ -180,7 +188,7 @@ def score_errbars(pred_s: dict, true_s: dict, truth: dict, tol: float = TOL) -> 
     if len(tp) != len(true_s["points"]) or not len(pp):
         return {"n": 0, "found": 0, "spurious": 0, "errs": []}
     D = np.linalg.norm(tp[:, None] - pp[None], axis=2)
-    r, c = linear_sum_assignment(D)
+    r, c = _assign(D, tol)
     pe = pred_s.get("yerr") or [[None, None]] * len(pred_s["points"])
     # a bar end hidden behind its marker cannot be seen: count only ends
     # reaching past the marker's edge

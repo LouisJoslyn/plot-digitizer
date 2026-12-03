@@ -450,3 +450,10 @@ found 69-75%, isolated ones 93%. Tried: template matching per shape
 (TM_CCOEFF_NORMED with a disk mask): recall 0.71-0.79 at precision
 0.75-0.85, no better than blob detection, not adopted. Next: resolve
 overlapping markers (crowded early time points, coinciding late points).
+
+**Scorer fix (2026-12-03).** Point pairing was a plain min-sum assignment:
+one far extra point (a legend symbol, say) could shift a run of correct
+pairs onto their neighbours and count them as misses (fig_00113 PK: 2/7 →
+5/7). Pairing now maximises the pairs within tolerance first. Benchmark data
+unchanged. Rescored v35 / pk_v45: markers right 64% synth, 74% PK
+(4,263/6,701 and 3,516/4,778); markers-only pass 26% / 4%, edits 14.6 / 21.0.
