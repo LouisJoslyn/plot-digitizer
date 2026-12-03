@@ -865,48 +865,133 @@ def bump_markers(chain: np.ndarray, M: np.ndarray, lw: float) -> np.ndarray:
     return np.array(centres)
 
 
-def _shape_clusters(full: np.ndarray, holes: np.ndarray, C: np.ndarray, rm: float,
-                    cut: float = 0.5) -> np.ndarray:
-    """Cluster markers by shape: 1 - IoU of their outline patches (best of
-    +-1 px shifts; hollow markers also compare their holes), average linkage
-    cut at `cut`. Returns a label per marker."""
+_NA = 48  # rays per marker outline
+_TH = np.arange(_NA) * 2 * np.pi / _NA
+
+
+def _signatures(F: np.ndarray, C: np.ndarray, rm: float) -> np.ndarray:
+    """Radial outline r(theta) of each marker: rays from the centre through
+    the filled marker (coverage F, holes filled) to where coverage drops
+    below 0.5, sub-pixel, capped at 2*rm (a line leaving the marker reads as
+    long). Computed for centres shifted on a +-2 px half-pixel grid, since
+    centres found on blobs with lines through them are off by a pixel or two.
+    Returns (n, n_shifts, _NA); the middle shift is the unshifted one."""
+    steps = np.arange(0.0, 2.0 * rm + 0.25, 0.25)
+    dx, dy = np.cos(_TH), -np.sin(_TH)
+    sh = np.arange(-2, 2.01, 0.5)
+    shifts = [(a, b) for a in sh for b in sh]
+    sig = np.zeros((len(C), len(shifts), _NA))
+    for k, (sx, sy) in enumerate(shifts):
+        X = C[:, 0, None, None] + sx + dx[None, :, None] * steps[None, None, :] - 0.5
+        Y = C[:, 1, None, None] + sy + dy[None, :, None] * steps[None, None, :] - 0.5
+        v = ndi.map_coordinates(F, [Y.ravel(), X.ravel()], order=1, mode="constant").reshape(X.shape)
+        out = v < 0.5
+        first = np.where(out.any(-1), out.argmax(-1), len(steps) - 1)
+        f1 = np.take_along_axis(v, first[..., None], -1)[..., 0]
+        f0 = np.take_along_axis(v, np.maximum(first - 1, 0)[..., None], -1)[..., 0]
+        frac = np.clip((f0 - 0.5) / np.maximum(f0 - f1, 1e-6), 0, 1)
+        sig[:, k] = np.where(first > 0, steps[np.maximum(first - 1, 0)] + 0.25 * frac, 0.0)
+    return sig
+
+
+def _hollowness(holes: np.ndarray, C: np.ndarray, rm: float) -> np.ndarray:
+    r = max(1, int(0.5 * rm))
+    yy, xx = np.ogrid[-r:r + 1, -r:r + 1]
+    disk = (xx * xx + yy * yy) <= r * r
+    hol = np.zeros(len(C))
+    for i, (x, y) in enumerate(C):
+        y0, x0 = int(round(y - 0.5)), int(round(x - 0.5))
+        sub = holes[max(0, y0 - r):y0 + r + 1, max(0, x0 - r):x0 + r + 1]
+        if sub.shape == disk.shape:
+            hol[i] = sub[disk].mean()
+    return hol
+
+
+def _shape_dist(F: np.ndarray, holes: np.ndarray, C: np.ndarray, rm: float, trim: float = 0.3) -> np.ndarray:
+    """Pairwise marker-shape distance: trimmed mean |r_i(theta) - r_j(theta)|
+    / rm over the rays (the 30% most different rays dropped: lines and error
+    bars leaving the marker), best over centre shifts; +1 when one marker is
+    hollow and the other filled."""
+    sig = _signatures(F, C, rm)
+    n, c, keep = len(C), sig.shape[1] // 2, int(round(_NA * (1 - trim)))
+    D = np.zeros((n, n))
+    for i in range(n):
+        diff = np.abs(sig - sig[i, c][None, None]) / rm
+        D[i] = np.sort(diff, axis=-1)[..., :keep].mean(-1).min(1)
+    D = np.minimum(D, D.T)
+    hol = _hollowness(holes, C, rm)
+    return D + (np.abs(hol[:, None] - hol[None]) > 0.5)
+
+
+def _shape_clusters(D: np.ndarray, cut: float = 0.06, min_n: int = 3) -> np.ndarray:
+    """Shape groups from a shape-distance matrix: tight clusters (average
+    linkage cut at `cut`) of >= min_n markers are the prototypes; every other
+    marker (overlapping its neighbours, half hidden) joins the prototype it is
+    closest to on median distance. Returns labels 1..k (0 if no prototype)."""
     from scipy.cluster.hierarchy import fcluster, linkage
     from scipy.spatial.distance import squareform
-    R = int(np.ceil(1.3 * rm)) + 1
-    pad = R + 3
-    Fp = np.pad(full.astype(np.float32), pad)
-    Hp = np.pad(holes.astype(np.float32), pad)
-    pats = []
-    for cx, cy in C:
-        x, y = int(round(cx)) + pad, int(round(cy)) + pad
-        pats.append((Fp[y - R - 1:y + R + 2, x - R - 1:x + R + 2], Hp[y - R - 1:y + R + 2, x - R - 1:x + R + 2]))
+    if len(D) < 2:
+        return np.zeros(len(D), int)
+    cl = fcluster(linkage(squareform(D, checks=False), "average"), cut, "distance")
+    ids, cnt = np.unique(cl, return_counts=True)
+    big = [k for k, m in zip(ids, cnt) if m >= min_n]
+    lab = np.zeros(len(D), int)
+    for j, k in enumerate(big):
+        lab[cl == k] = j + 1
+    if big:
+        for i in np.flatnonzero(lab == 0):
+            lab[i] = 1 + int(np.argmin([np.median(D[i, lab == j + 1]) for j in range(len(big))]))
+    return lab
 
-    def iou(a, b):
-        return float(np.minimum(a, b).sum() / max(np.maximum(a, b).sum(), 1e-6))
-    n = len(C)
-    D = np.zeros((n, n))
-    shifts = [(dy, dx) for dy in (-1, 0, 1) for dx in (-1, 0, 1)]
-    for i in range(n):
-        a, ha = pats[i]
-        for j in range(i + 1, n):
-            best = 0.0
-            for dy, dx in shifts:
-                b = np.roll(pats[j][0], (dy, dx), (0, 1))
-                hb = np.roll(pats[j][1], (dy, dx), (0, 1))
-                v = iou(a, b)
-                if ha.sum() + hb.sum() > 2:
-                    v = 0.5 * (v + iou(ha, hb))
-                best = max(best, v)
-            D[i, j] = D[j, i] = 1 - best
-    return fcluster(linkage(squareform(D, checks=False), "average"), cut, "distance")
+
+def _split_same_shape(P: np.ndarray, rm: float) -> list[np.ndarray]:
+    """One shape group may hold several series drawn with the same marker
+    (dose groups sampled at the same times). Columns of markers at one x
+    with several markers stacked: split by vertical order, the k-th from the
+    top in every full column is series k; a column with fewer markers gives
+    each to the series whose neighbouring full columns it continues best."""
+    P = P[np.argsort(P[:, 0], kind="stable")]
+    cols, cur = [], [0]
+    for i in range(1, len(P)):
+        if P[i, 0] - P[cur[0], 0] <= 0.5 * rm:
+            cur.append(i)
+        else:
+            cols.append(cur)
+            cur = [i]
+    cols.append(cur)
+    k = max(len(c) for c in cols)
+    full = [c for c in cols if len(c) == k]
+    if k < 2 or len(full) < 2 or len(full) < 0.3 * len(cols):
+        return [P]
+    lab = np.full(len(P), -1)
+    fx, fy = [], []
+    for c in full:
+        o = sorted(c, key=lambda i: P[i, 1])
+        for r, i in enumerate(o):
+            lab[i] = r
+        fx.append(P[o, 0].mean())
+        fy.append(P[o, 1])
+    fx, fy = np.array(fx), np.array(fy)
+    for c in cols:
+        if len(c) == k:
+            continue
+        ref = np.array([np.interp(P[c[0], 0], fx, fy[:, r]) for r in range(k)])
+        free = list(range(k))
+        for i in sorted(c, key=lambda i: P[i, 1]):
+            r = min(free, key=lambda r: abs(ref[r] - P[i, 1]))
+            lab[i] = r
+            free.remove(r)
+    return [P[lab == r] for r in range(k) if (lab == r).any()]
 
 
 def _shape_series(A, mask, color, cw, xa, ya, clip=None, alpha=None):
     """Same-colour series told apart only by marker shape (black-and-white
     journal figures: filled/open circles, triangles), with model fit lines
     that need not pass through the markers. One scatter series per shape
-    cluster; None unless the layer has >= 2 well-populated clusters.
-    Known gap: filled circles and squares of one size look alike here."""
+    cluster (several when one shape holds stacked series); None unless the
+    layer has >= 2 well-populated clusters. Shapes are compared by their
+    radial outline (_shape_dist), robust to lines and error bars through
+    the marker."""
     r = markers_and_lines(A, mask, cw, clip)
     if r is None:
         return None
@@ -916,23 +1001,20 @@ def _shape_series(A, mask, color, cw, xa, ya, clip=None, alpha=None):
     # the marker outline without the lines through it; corners the opening
     # rounded off come back within its radius
     full = (mask | holes) & ndi.binary_dilation(blobs, structure=_disk(int(np.ceil(lw / 2)) + 1))
-    lab = _shape_clusters(full, holes, C, rm)
-    ids, counts = np.unique(lab, return_counts=True)
+    D = _shape_dist(np.maximum(A, holes.astype(A.dtype)), holes, C, rm)
+    lab = _shape_clusters(D)
+    ids, counts = np.unique(lab[lab > 0], return_counts=True)
     big = [int(k) for k, m in zip(ids, counts) if m >= 4]
-    if len(big) < 2 or sum(m for m in counts if m >= 4) < 0.6 * len(C):
+    if len(big) < 2 or counts[np.isin(ids, big)].sum() < 0.6 * len(C):
         return None
-    # small clusters are misreads (overlapping markers): each joins the big
-    # cluster of its nearest assigned neighbour, nearest first
-    lab = np.where(np.isin(lab, big), lab, 0)
-    while (lab == 0).any():
-        U, Kn = np.flatnonzero(lab == 0), np.flatnonzero(lab > 0)
-        d = np.hypot(*(C[U][:, None] - C[Kn][None]).transpose(2, 0, 1))
-        u, k = np.unravel_index(np.argmin(d), d.shape)
-        lab[U[u]] = lab[Kn[k]]
+    # markers of a small group (misreads) join the big group they are
+    # closest to in shape
+    for i in np.flatnonzero(~np.isin(lab, big)):
+        lab[i] = big[int(np.argmin([np.median(D[i, lab == k]) for k in big]))]
     out = []
     L_alpha = alpha if alpha is not None else A
-    for k in big:
-        P = C[lab == k]
+    groups = [Q for k in big for Q in _split_same_shape(C[lab == k], rm)]
+    for P in groups:
         P = P[np.argsort(P[:, 0], kind="stable")]
         E = error_bars(L_alpha, full, P, rm, lw, stem=True)  # the whole outline: a triangle's apex is no bar
         rs = RawSeries("line", True, color, P + [xa, ya],
@@ -985,6 +1067,10 @@ def _layer_series(A, mask, color, cw, xa, ya, valid=None, clip=None, alpha=None)
         # lines are fits beside the markers the chains fragment: more chains
         # than marker shapes
         if chained is None or _link_ink(chained, mask, xa, ya) < LINK_INK:
+            return by_shape
+        # chains broken up at crossings and crowded points: more marker
+        # chains than marker shapes. The shapes are the series.
+        if sum(1 for r in chained if r.markers) > len(by_shape):
             return by_shape
     if chained is not None:
         return chained
@@ -1295,7 +1381,10 @@ def extend_back(chain: np.ndarray, A: np.ndarray, rm: float, taken: np.ndarray,
         cy, cx = np.mgrid[0:res.shape[0], 0:res.shape[1]]
         px = x0 + cx + R + fx
         py = y0 + cy + R + fy
-        ok = (px <= sx - 0.75) & (np.hypot(px - sx, py - sy) <= 3 * rm + 1)
+        # a new marker, not the same one or the line beside it: at least a
+        # marker radius away
+        dd = np.hypot(px - sx, py - sy)
+        ok = (px <= sx - 0.75) & (dd >= rm) & (dd <= 3 * rm + 1)
         if len(taken):
             dt = np.min(np.hypot(px[..., None] - taken[:, 0], py[..., None] - taken[:, 1]), axis=-1)
             ok &= dt > 0.5 * rm

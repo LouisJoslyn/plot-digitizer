@@ -16,7 +16,7 @@ def _one(args):
     from digitizer.pipeline import digitize
     t0 = time.time()
     try:
-        fig = digitize(img_path, timings=True)
+        fig = digitize(img_path, timings=True, markers_only=False)  # the full benchmark; --markers scoring filters
     except Exception:  # record the crash, keep going
         fig = None
         Path(out_path).with_suffix(".err").write_text(traceback.format_exc())

@@ -61,16 +61,22 @@ def _calibrate(img: np.ndarray, area, fig: dict):
     return fx0, fy0
 
 
-def digitize(path: str | Path, timings: bool = False, partial: bool = False) -> dict:
+def digitize(path: str | Path, timings: bool = False, partial: bool = False,
+             markers_only: bool = True) -> dict:
     """Digitize a figure image. With partial=True (the editor), a figure whose
     axes did not both calibrate still gets its series as pixels, and the axis
-    that did calibrate is kept: the user sets only the missing anchors."""
+    that did calibrate is kept: the user sets only the missing anchors.
+
+    markers_only (the default) keeps the observed data only: one scatter
+    series of marker centres per marker series, no plain lines (model fits)
+    and no error bars. markers_only=False is the full extraction the synth
+    and PK benchmarks score (lines, error bars)."""
     path = Path(path)
     t = {"start": time.time()}
     img = load_rgb(path)
     H, W = img.shape[:2]
     fig = schema.new_figure(path.name, W, H)
-    fig["diagnostics"] = {}
+    fig["diagnostics"] = {"mode": "markers" if markers_only else "full"}
     area = find_plot_area(img)
     t["area"] = time.time()
     if area is None:
@@ -98,6 +104,8 @@ def digitize(path: str | Path, timings: bool = False, partial: bool = False) -> 
     t["series"] = time.time()
     fig["diagnostics"]["legend_boxes"] = [list(map(int, b)) for b in legends]
 
+    if markers_only:
+        raw = [s for s in raw if s.markers and len(s.pixels)]
     for i, s in enumerate(raw):
         px = np.asarray(s.pixels, float)
         if fx.cal is not None and fy.cal is not None:
@@ -106,13 +114,13 @@ def digitize(path: str | Path, timings: bool = False, partial: bool = False) -> 
             pts = np.full((len(px), 2), np.nan)
         fig["series"].append({
             "name": f"Series {i + 1}",
-            "kind": s.kind,
+            "kind": "scatter" if markers_only else s.kind,
             "markers": bool(s.markers),
             "color": mcolors.to_hex(np.clip(s.color, 0, 1)),
             "points": pts.tolist(),
             "pixels": px.tolist(),  # image coordinates; the editor edits these
         })
-        if s.yerr_px is not None and fy.cal is not None:
+        if s.yerr_px is not None and fy.cal is not None and not markers_only:
   # error-bar ends as absolute y values (top of image = high y)
             lo = fy.cal.to_data(s.yerr_px[:, 1])
             hi = fy.cal.to_data(s.yerr_px[:, 0])

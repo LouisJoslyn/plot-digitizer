@@ -71,7 +71,7 @@ def easy_set(tmp_path_factory):
 
 def test_easy_figures_end_to_end(easy_set):
     d, truths = easy_set
-    results = [score_figure(digitize(d / t["image"]["file"]), t) for t in truths]
+    results = [score_figure(digitize(d / t["image"]["file"], markers_only=False), t) for t in truths]
     cal_err = [max(r["calibration"]["x_err"], r["calibration"]["y_err"]) for r in results if r["calibration"]]
     assert len(cal_err) == len(truths), "every easy figure should calibrate"
     assert np.median(cal_err) < 0.005
@@ -176,3 +176,11 @@ def test_fix_exponent_signs():
         lb.main_box = lb.box
     _fix_exponent_signs(lbs, "x")
     assert [lb.value for lb in lbs] == [0.01, 0.1, 1.0, 10.0]
+
+
+def test_markers_only_default_drops_lines_and_errbars(easy_set):
+    d, truths = easy_set
+    fig = digitize(d / truths[0]["image"]["file"])
+    assert fig["diagnostics"]["mode"] == "markers"
+    assert all(s["kind"] == "scatter" and s["markers"] for s in fig["series"])
+    assert not any("yerr" in s for s in fig["series"])

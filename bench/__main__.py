@@ -3,7 +3,7 @@
   python -m bench generate --n 300 --out data/synth_v1 [--seed 0] [--difficulty mixed]
   python -m bench baseline oracle --truth data/synth_v1 --out preds/oracle
   python -m bench baseline noisy  --truth data/synth_v1 --out preds/noisy --jitter 1.5 --drop 0.05
-  python -m bench score --truth data/synth_v1 --pred preds/oracle [--by difficulty kinds xscale]
+  python -m bench score --truth data/synth_v1 --pred preds/oracle [--by difficulty kinds xscale] [--markers]
   python -m bench sheet --truth data/synth_v1 --out reports/sheet.png [--first 9]
 """
 
@@ -45,6 +45,8 @@ def main(argv=None):
     s.add_argument("--pred", required=True)
     s.add_argument("--by", nargs="*", default=["difficulty", "kinds", "xscale", "yscale", "jpeg_quality"])
     s.add_argument("--save", help="write per-figure results JSON here")
+    s.add_argument("--markers", action="store_true",
+                   help="markers-only score: observed data points only (no lines, no error bars)")
 
     r = sub.add_parser("run", help="run the digitizer on every figure of a truth set")
     r.add_argument("--truth", required=True)
@@ -69,7 +71,7 @@ def main(argv=None):
         n = baselines.run(a.kind, a.truth, a.out, a.seed, **kw)
         print(f"wrote {n} {a.kind} predictions to {a.out}")
     elif a.cmd == "score":
-        res = score_dir(a.truth, a.pred)
+        res = score_dir(a.truth, a.pred, markers=a.markers)
         for r in res:  # bucket jpeg quality so the table stays readable
             q = r["tags"].get("jpeg_quality")
             r["tags"]["jpeg_quality"] = "png" if q is None else "jpeg<80" if q < 80 else "jpeg>=80"

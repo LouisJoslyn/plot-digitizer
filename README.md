@@ -28,6 +28,13 @@ publicly.
 4. Optional Claude mode for hard figures (labels, legends, multi-panel)
 5. Hosting
 
+### To do
+- [ ] **Error bars (SD) in markers-only output.** Extraction exists (full mode,
+  `eb.rec` 0.64 on PK) but is switched off in markers-only mode (2026-12-03,
+  user's call: markers first). Bring back once marker series are reliable.
+- [ ] Crowded early time points (overlapping markers of one series)
+- [ ] 45° rotated tick labels; coloured markers with black outlines
+
 ## Layout
 
 ```
@@ -394,3 +401,52 @@ colour layer lost). Filled circles are found almost perfectly (mean recall
 0.99); triangles, pentagons, hexagons and thin `+`/`x` markers are not
 (0.57–0.81). Applying the marker-size rule to line layers (PK) made things
 worse: error-bar caps and clipped markers sit at the small end there.
+
+## Markers only (2026-12-03)
+
+The figures come from other people's modelling; the observed data (markers)
+are what matters, not the fit lines. So:
+
+- `digitize()` defaults to **markers_only=True**: one scatter series of
+  marker centres per marker series; plain lines (model fits) and error bars
+  are left out. The editor uses this mode. `markers_only=False` is the full
+  extraction, which the benchmark runner uses.
+- **Markers-only score**: `python -m bench score ... --markers` keeps only
+  series drawn with markers, on both sides, as scatters (figures without
+  markers are left out). Pass = every marker series found, recall and
+  precision >= 0.95, mean error <= 1%.
+
+| run | synth full pass / edits | synth markers pass / edits / recall | PK full pass / edits | PK markers pass / edits / recall |
+|---|---|---|---|---|
+| v33 / pk_v43 | 55% / 24.3 | 21% / 15.1 / 0.92 | 30% / 59.9 | 2% / 22.7 / 0.80 |
+| v34 / pk_v44 (extend_back spacing) | 55% / 24.0 | 26% / 14.7 / 0.92 | 29% / 60.8 | 4% / 22.3 / 0.80 |
+| v35 / pk_v45 (radial shapes) | 55% / 23.9 | 26% / 14.8 / 0.93 | 28% / 59.3 | 4% / 21.7 / 0.80 |
+
+The markers-only score is much **lower** than the full one: line coverage
+passed figures whose markers were partly missed. On black-and-white figures
+it is worst (black multi-series: synth 0/19, PK 2/69 at v33).
+
+Changes:
+- `extend_back` (hidden early markers) took steps of 1 px along the line,
+  adding false markers; a new marker must now be >= 1 marker radius away.
+- **Shape comparison** (`_shape_dist`): radial outline r(theta) over 48
+  rays, sub-pixel edge, centre shifts +-2 px in half-pixel steps, trimmed
+  mean dropping the 30% most different rays (lines and error bars leaving
+  the marker), +1 for hollow vs filled. Within a shape 0.02-0.04, between
+  shapes >= 0.09 (filled o/s/^/v/D). Shape-group purity on black PK figures
+  0.61 (patch IoU) -> 0.88.
+- Grouping: tight clusters (cut 0.06, >= 3 markers) are prototypes; the
+  rest join the nearest prototype. A shape group holding stacked series
+  (same marker, several doses) is split by vertical order per time point.
+- Shape groups win over marker chains when the chains are more numerous
+  than the shapes (chains broken at crossings).
+- Real panels: the Mouse panel (filled o, filled ^, open square) now gives 3
+  correct series (one stray point); before, the filled shapes merged. r01:
+  late points grouped by shape correctly; the crowded first 50 h still mixed.
+
+What limits B/W figures now is **detection**, not grouping: on black PK
+figures 84% of markers are found; markers within 2 radii of another are
+found 69-75%, isolated ones 93%. Tried: template matching per shape
+(TM_CCOEFF_NORMED with a disk mask): recall 0.71-0.79 at precision
+0.75-0.85, no better than blob detection, not adopted. Next: resolve
+overlapping markers (crowded early time points, coinciding late points).

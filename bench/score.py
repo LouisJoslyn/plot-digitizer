@@ -267,13 +267,35 @@ def score_figure(pred_fig: dict | None, truth: dict, tol: float = TOL) -> dict:
     return res
 
 
-def score_dir(truth_dir: str | Path, pred_dir: str | Path, tol: float = TOL) -> list[dict]:
+def markers_view(fig: dict | None) -> dict | None:
+    """The observed data only: every series drawn with markers, as a scatter
+    of its marker positions. Plain lines (model fits) and error bars dropped.
+    Applies to truth and predictions alike (a prediction's line-with-markers
+    vertices are its marker centres)."""
+    if fig is None:
+        return None
+    keep = [dict(s, kind="scatter", markers=True) for s in fig.get("series", [])
+            if s.get("markers") or s.get("kind") == "scatter"]
+    for s in keep:
+        s.pop("yerr", None)
+        s.pop("yerr_pixels", None)
+    return dict(fig, series=keep)
+
+
+def score_dir(truth_dir: str | Path, pred_dir: str | Path, tol: float = TOL,
+              markers: bool = False) -> list[dict]:
+    """markers=True: the markers-only score (observed data). Figures without
+    any marker series are left out."""
     truth_dir, pred_dir = Path(truth_dir), Path(pred_dir)
     results = []
     for tp in sorted(truth_dir.glob("fig_*.json")):
         truth = json.loads(tp.read_text())
         pp = pred_dir / tp.name
         pred = json.loads(pp.read_text()) if pp.exists() else None
+        if markers:
+            truth, pred = markers_view(truth), markers_view(pred)
+            if not truth["series"]:
+                continue
         results.append(score_figure(pred, truth, tol))
     return results
 
