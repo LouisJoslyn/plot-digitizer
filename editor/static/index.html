@@ -55,6 +55,11 @@
     </div>
 
     <canvas id="loupe" width="168" height="168" hidden></canvas>
+    <div id="tip" class="tip" hidden>
+      <p><strong>Check the overlay.</strong> Drag points that are off, double-click to add a missing one,
+      press ⌫ to delete. Number keys move a selection to another series. Then <em>Download CSV</em>.</p>
+      <button id="tipclose" class="btn ghost small">Got it</button>
+    </div>
     <div id="busy" hidden><div class="spinner"></div><span id="busytext">Digitizing…</span></div>
 
     <!-- step 1: load -->
@@ -68,6 +73,7 @@
           <span class="drop-main">Drop a PDF or image here, or <u>browse</u></span>
           <span class="muted small">You can also paste a screenshot with ⌘V / Ctrl V</span>
         </label>
+        <p class="example">No figure to hand? <button id="tryexample" class="linkbtn">Try an example PK profile →</button></p>
         <ol class="how">
           <li><b>1</b><span>Load a paper PDF, PNG or JPG</span></li>
           <li><b>2</b><span>Frame the plot you want</span></li>

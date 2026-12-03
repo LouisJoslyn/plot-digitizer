@@ -90,6 +90,7 @@ async function runDigitize() {
     const fig = await api("POST", `/api/projects/${S.pid}/digitize`, { page: S.page, crop: S.crop });
     S.undo = []; S.redo = [];
     loadFigure(fig);
+    showTip();
     const n = S.series.reduce((a, s) => a + s.pts.length, 0);
     msg(`Found ${S.series.length} series, ${n} points in ${fig.project.digitized_s} s` +
       (fig.diagnostics && fig.diagnostics.error ? ` — ${fig.diagnostics.error}: set the axes by hand` : ""));
@@ -136,7 +137,7 @@ function setStep(mode) {
   view.className = view.className.replace(/\bmode-\w+/g, "").trim() + " mode-" + mode;
 }
 function showStart() {
-  S.mode = "start"; S.pid = null; setStep("start"); $("saved").textContent = ""; $("coords").textContent = "";
+  S.mode = "start"; S.pid = null; setStep("start"); $("tip").hidden = true; $("saved").textContent = ""; $("coords").textContent = "";
   $("start").hidden = false; $("panel").hidden = true; $("cropbar").hidden = true; $("editbar").hidden = true; $("pagebox").hidden = true;
   $("stage").hidden = true;
   api("GET", "/api/projects").then((list) => {
@@ -146,10 +147,38 @@ function showStart() {
       a.href = "#p=" + p.id;
       a.innerHTML = `<span class="rname"></span><span class="rmeta"></span>`;
       a.children[0].textContent = p.source_name;
-      a.children[1].textContent = (p.digitized ? "" : "not digitized · ") + new Date(p.modified * 1000).toLocaleString();
+      a.children[1].textContent = (p.digitized ? "" : "not digitized · ") + ago(p.modified);
       $("recent").appendChild(a);
     }
   }).catch(() => {});
+}
+
+function ago(t) {
+  const s = Date.now() / 1000 - t;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  if (s < 7 * 86400) return `${Math.round(s / 86400)} d ago`;
+  return new Date(t * 1000).toLocaleDateString();
+}
+
+async function tryExample() {
+  if (!(await flushSave())) return;
+  busy("Digitizing the example…");
+  try {
+    const r = await api("POST", "/api/examples/pk_semilog"), fig = r.figure;
+    S.pid = r.id; S.meta = { source_name: "example_pk_semilog.png" }; S.pages = 1;
+    location.hash = "p=" + S.pid;
+    S.undo = []; S.redo = [];
+    loadFigure(fig);
+    msg("Example: a 3-cohort semi-log PK profile with SD error bars");
+  } catch (e) { msg(e.message, true); }
+  busy(null);
+}
+
+function showTip() {
+  if (localStorage.getItem("pd-tip-seen")) return;
+  $("tip").hidden = false;
 }
 
 function enterCrop() {
@@ -580,6 +609,8 @@ function setTool(t) {
 // -- controls ---------------------------------------------------------------------------------------
 for (const id of ["file", "file2"]) $(id).onchange = (e) => { upload(e.target.files[0]); e.target.value = ""; };
 $("fitbtn").onclick = () => { fit(); render(); };
+$("tryexample").onclick = () => tryExample().then(showTip);
+$("tipclose").onclick = () => { $("tip").hidden = true; localStorage.setItem("pd-tip-seen", "1"); };
 document.addEventListener("paste", (e) => {
   if (["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
   const f = [...(e.clipboardData.files || [])][0];

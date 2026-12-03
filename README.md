@@ -273,6 +273,9 @@ and listed on the start page.
   arrow-key nudge, wheel zoom with pixelated view, space/right-drag pan, a 5×
   loupe while dragging.
 - CSV: `series, x, y[, y_err_low, y_err_high]`, the bar ends as absolute values.
+- First run: "Try an example PK profile" on the start page digitizes a bundled
+  3-cohort semi-log figure with SD bars (`editor/static/examples/`), and a
+  one-time tip explains drag / double-click / delete / number keys.
 
 Checked: API tests (upload, PDF page, crop, digitize, save, export, bad
 input, re-anchoring); in the browser, drag, reassign, add, delete, 4× undo
@@ -334,6 +337,11 @@ by silhouette). The 9 synth figures with several same-colour scatter series
 63.2 → 60.6), but 5 single-series figures split falsely and pass fell
 149 → 144: false splits score as well as real ones (silhouette 0.6–0.76,
 gaps up to 18). Needs another cue, e.g. the legend's marker samples.
+
+PK misses (pk_v31): of 981 missed true vertices, 294 are a curve's first
+point and 357 its 2nd–4th: early samples buried in heavily overlapping
+markers, often unresolvable by eye too. Attaching unlinked markers left of
+a chain's start changed nothing (they are lost before linking).
 
 Scatter misses (v12, synth): 578 true points missed; 334 overlap a neighbour
 by more than half a marker, 150 touch one, 94 are isolated (whole series or

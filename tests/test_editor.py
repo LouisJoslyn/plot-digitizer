@@ -89,3 +89,12 @@ def test_reanchoring_moves_values_not_pixels():
     assert np.allclose(fig["series"][0]["points"][0], [8, 10])
     assert fig["series"][0]["pixels"] == [[50, 50]]
     assert "y_err_high" in to_csv(fig)
+
+
+def test_example_project(client):
+    r = client.post("/api/examples/pk_semilog")
+    assert r.status_code == 200
+    body = r.json()
+    assert len(body["figure"]["series"]) == 3
+    assert client.get(f"/api/projects/{body['id']}/figure.png").status_code == 200
+    assert client.post("/api/examples/..%2Fsecret").status_code == 404

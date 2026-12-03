@@ -139,3 +139,11 @@ main:has(#panel[hidden]) { grid-template-columns: 1fr; }
 .plotarea { fill: none; stroke: var(--muted); stroke-dasharray: 2 5; pointer-events: none; opacity: .6; }
 
 @media (max-width: 900px) { main { grid-template-columns: 1fr; grid-template-rows: 1fr auto; } #panel { border-left: 0; border-top: 1px solid var(--line); max-height: 45vh; } #steps { display: none; } }
+
+.example { margin: 14px 0 0; font-size: 13.5px; color: var(--ink-2); }
+.linkbtn { border: 0; background: none; padding: 0; font: inherit; color: var(--fir); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.linkbtn:hover { color: var(--fir-hover); }
+.tip { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); max-width: min(560px, 90%); display: flex; align-items: center; gap: 14px; padding: 12px 12px 12px 18px; background: var(--ink); color: #f4f1ea; border-radius: 12px; box-shadow: var(--shadow); font-size: 13px; line-height: 1.5; z-index: 7; }
+.tip .btn { color: #f4f1ea; border-color: rgba(244,241,234,.35); flex: none; }
+.tip .btn:hover { background: rgba(244,241,234,.1); }
+.tip p { margin: 0; flex: 1; }

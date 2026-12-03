@@ -97,6 +97,15 @@ def create_app(root: str | Path | None = None) -> FastAPI:
             raise HTTPException(400, f"could not read file: {e}")
         return {"id": pid, "pages": pages, "name": file.filename}
 
+    @app.post("/api/examples/{name}")
+    def example(name: str):
+        """Start a project from a bundled example figure, digitized right away."""
+        src = STATIC / "examples" / f"{name}.png"
+        if not name.replace("_", "").isalnum() or not src.exists():
+            raise HTTPException(404, "no such example")
+        pid, _ = store.create(f"example_{name}.png", src.read_bytes())
+        return {"id": pid, "figure": run_digitize(pid, DigitizeReq(page=0))}
+
     @app.get("/api/projects/{pid}")
     def get_project(pid: str):
         _dir(pid)
