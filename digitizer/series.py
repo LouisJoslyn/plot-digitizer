@@ -92,7 +92,11 @@ def _texty(chain, text_h: float) -> bool:
     bottoms = np.array([c[1] + c[3] for c in chain], float)
     tall = np.mean(hs >= 0.55 * text_h) >= 0.6
     varied = (np.std(ws) / max(np.mean(ws), 1e-6) >= 0.12) or (np.std(hs) / max(np.mean(hs), 1e-6) >= 0.12)
-    baseline = np.mean(np.abs(bottoms - np.median(bottoms)) <= max(1.5, 0.12 * text_h)) >= 0.7
+    # one baseline; descenders (g, y, p) may hang below it
+    tol = max(1.5, 0.12 * text_h)
+    rel = bottoms - np.median(bottoms)
+    baseline = (np.mean(np.abs(rel) <= tol) >= 0.7
+                or (np.mean(np.abs(rel) <= tol) >= 0.5 and np.mean((rel >= -tol) & (rel <= 0.5 * text_h)) >= 0.9))
     return bool(tall and varied and baseline)
 
 
@@ -124,7 +128,7 @@ def find_legend(I: np.ndarray, bg: np.ndarray, text_h: float) -> list[tuple[int,
                 if j in used:
                     continue
                 gap = q[0] - (cur[0] + cur[2])
-                if -1 <= gap <= 0.6 * text_h and abs((q[1] + q[3]) - (cur[1] + cur[3])) <= 0.35 * text_h:
+                if -1 <= gap <= 0.6 * text_h and abs((q[1] + q[3]) - (cur[1] + cur[3])) <= 0.5 * text_h:
                     if nxt is None or q[0] < nxt[1][0]:
                         nxt = (j, q)
             if nxt is None:
@@ -149,9 +153,21 @@ def find_legend(I: np.ndarray, bg: np.ndarray, text_h: float) -> list[tuple[int,
         else:
             blocks.append(list(b))
     out = []
+    ink_any = D > 0.25
     for x0, y0, x1, y1 in blocks:
         lh = text_h
-        out.append((int(max(0, x0 - 3.2 * lh)), int(max(0, y0 - 0.8 * lh)),
+        # the legend handles (markers, line samples) sit left of the text:
+        # follow ink in the text rows leftwards, across gaps under 1.5 lines
+        left = x0 - 3.2 * lh
+        cols = ink_any[max(0, y0):y1].any(axis=0)
+        x, gap = x0 - 1, 0
+        while x >= max(0, int(x0 - 8 * lh)) and gap <= 1.5 * lh:
+            if cols[x]:
+                left, gap = min(left, x - 0.3 * lh), 0
+            else:
+                gap += 1
+            x -= 1
+        out.append((int(max(0, left)), int(max(0, y0 - 0.8 * lh)),
                     int(min(I.shape[1], x1 + 0.8 * lh)), int(min(I.shape[0], y1 + 0.8 * lh))))
     return out
 
@@ -849,10 +865,127 @@ def bump_markers(chain: np.ndarray, M: np.ndarray, lw: float) -> np.ndarray:
     return np.array(centres)
 
 
+def _shape_clusters(full: np.ndarray, holes: np.ndarray, C: np.ndarray, rm: float,
+                    cut: float = 0.5) -> np.ndarray:
+    """Cluster markers by shape: 1 - IoU of their outline patches (best of
+    +-1 px shifts; hollow markers also compare their holes), average linkage
+    cut at `cut`. Returns a label per marker."""
+    from scipy.cluster.hierarchy import fcluster, linkage
+    from scipy.spatial.distance import squareform
+    R = int(np.ceil(1.3 * rm)) + 1
+    pad = R + 3
+    Fp = np.pad(full.astype(np.float32), pad)
+    Hp = np.pad(holes.astype(np.float32), pad)
+    pats = []
+    for cx, cy in C:
+        x, y = int(round(cx)) + pad, int(round(cy)) + pad
+        pats.append((Fp[y - R - 1:y + R + 2, x - R - 1:x + R + 2], Hp[y - R - 1:y + R + 2, x - R - 1:x + R + 2]))
+
+    def iou(a, b):
+        return float(np.minimum(a, b).sum() / max(np.maximum(a, b).sum(), 1e-6))
+    n = len(C)
+    D = np.zeros((n, n))
+    shifts = [(dy, dx) for dy in (-1, 0, 1) for dx in (-1, 0, 1)]
+    for i in range(n):
+        a, ha = pats[i]
+        for j in range(i + 1, n):
+            best = 0.0
+            for dy, dx in shifts:
+                b = np.roll(pats[j][0], (dy, dx), (0, 1))
+                hb = np.roll(pats[j][1], (dy, dx), (0, 1))
+                v = iou(a, b)
+                if ha.sum() + hb.sum() > 2:
+                    v = 0.5 * (v + iou(ha, hb))
+                best = max(best, v)
+            D[i, j] = D[j, i] = 1 - best
+    return fcluster(linkage(squareform(D, checks=False), "average"), cut, "distance")
+
+
+def _shape_series(A, mask, color, cw, xa, ya, clip=None, alpha=None):
+    """Same-colour series told apart only by marker shape (black-and-white
+    journal figures: filled/open circles, triangles), with model fit lines
+    that need not pass through the markers. One scatter series per shape
+    cluster; None unless the layer has >= 2 well-populated clusters.
+    Known gap: filled circles and squares of one size look alike here."""
+    r = markers_and_lines(A, mask, cw, clip)
+    if r is None:
+        return None
+    C, rm, lw, tracks, blobs, holes = r
+    if len(C) < 8 or len(C) > 400 or rm < 1.5 * lw or rm < 3:
+        return None
+    # the marker outline without the lines through it; corners the opening
+    # rounded off come back within its radius
+    full = (mask | holes) & ndi.binary_dilation(blobs, structure=_disk(int(np.ceil(lw / 2)) + 1))
+    lab = _shape_clusters(full, holes, C, rm)
+    ids, counts = np.unique(lab, return_counts=True)
+    big = [int(k) for k, m in zip(ids, counts) if m >= 4]
+    if len(big) < 2 or sum(m for m in counts if m >= 4) < 0.6 * len(C):
+        return None
+    # small clusters are misreads (overlapping markers): each joins the big
+    # cluster of its nearest assigned neighbour, nearest first
+    lab = np.where(np.isin(lab, big), lab, 0)
+    while (lab == 0).any():
+        U, Kn = np.flatnonzero(lab == 0), np.flatnonzero(lab > 0)
+        d = np.hypot(*(C[U][:, None] - C[Kn][None]).transpose(2, 0, 1))
+        u, k = np.unravel_index(np.argmin(d), d.shape)
+        lab[U[u]] = lab[Kn[k]]
+    out = []
+    L_alpha = alpha if alpha is not None else A
+    for k in big:
+        P = C[lab == k]
+        P = P[np.argsort(P[:, 0], kind="stable")]
+        E = error_bars(L_alpha, blobs, P, rm, lw)
+        rs = RawSeries("line", True, color, P + [xa, ya],
+                       yerr_px=(E + ya) if np.isfinite(E).any() else None)
+        # markers joined by their own line, or observations beside a fit
+        if _link_ink([rs], mask, xa, ya) < LINK_INK:
+            rs.kind = "scatter"
+        out.append(rs)
+    # Fit lines beside the markers are not emitted: the observations are the
+    # data, and a fit's polyline is no use without its model.
+    return out
+
+
+LINK_INK = 0.3  # measured: fit-style chains 0.09-0.16, drawn links >= 0.40
+
+
+def _link_ink(series: list[RawSeries], mask: np.ndarray, xa: int, ya: int) -> float:
+    """Share of the straight links between consecutive markers of chained
+    series that are drawn (ink under >= 90% of the link's middle). A line
+    drawn through the markers covers its links; a fit line beside the
+    markers only roughly follows them."""
+    near = mask
+    h, w = mask.shape
+    hit = tot = 0
+    for r in series:
+        if not r.markers or r.kind != "line" or len(r.pixels) < 2:
+            continue
+        P = r.pixels - [xa, ya]
+        for a, b in zip(P[:-1], P[1:]):
+            L = float(np.hypot(*(b - a)))
+            if L < 4:
+                continue
+            t = np.linspace(0, 1, int(L) + 1)
+            Q = a + t[:, None] * (b - a)
+            Q = Q[(t * L > 0.35 * L) & (t * L < 0.65 * L)]  # the middle of the link, clear of both markers
+            xi, yi = np.clip(Q[:, 0].astype(int), 0, w - 1), np.clip(Q[:, 1].astype(int), 0, h - 1)
+            if len(Q):
+                hit += float(near[yi, xi].mean() >= 0.9)
+                tot += 1
+    return hit / tot if tot else 0.0
+
+
 def _layer_series(A, mask, color, cw, xa, ya, valid=None, clip=None, alpha=None) -> list[RawSeries]:
     """Split one colour layer into line / line-with-markers / scatter series."""
     out = []
+    by_shape = _shape_series(A, mask, color, cw, xa, ya, clip, alpha)
     chained = _chain_series(A, mask, color, cw, xa, ya, valid, clip, alpha)
+    if by_shape is not None:
+        # markers joined by lines link into one chain per series; when the
+        # lines are fits beside the markers the chains fragment: more chains
+        # than marker shapes
+        if chained is None or _link_ink(chained, mask, xa, ya) < LINK_INK:
+            return by_shape
     if chained is not None:
         return chained
     lab, line_ids, other_ids = _classify(mask, cw)
@@ -913,6 +1046,16 @@ def _layer_series(A, mask, color, cw, xa, ya, valid=None, clip=None, alpha=None)
             if np.mean(dev <= 2 * lw + 3 + 2 * slope) >= 0.85:
                 out.append(RawSeries("line", True, color, V + [xa, ya]))
                 return out
+        # Observed markers and a model fit in one colour (real PK figures):
+        # one line that does not run through the markers. The markers are one
+        # series, the fit another.
+        # (markers the blob step missed still show as bumps on a line drawn
+        # through them: then it is a line with markers after all)
+        bumps = bump_markers(tracks[0], line_mask | other, lw) if len(tracks) == 1 else np.zeros((0, 2))
+        unexplained = sum(1 for b in bumps if np.min(np.hypot(*(C - b).T)) > max(4.0, 3 * lw))
+        if len(tracks) == 1 and unexplained <= 1:
+            return [RawSeries("scatter", True, color, V + [xa, ya]),
+                    RawSeries("line", False, color, tracks[0] + [xa, ya])]
 
     used = np.zeros(len(C), bool)
     for t in tracks:
@@ -941,6 +1084,62 @@ def _layer_series(A, mask, color, cw, xa, ya, valid=None, clip=None, alpha=None)
     if len(rest_c) >= 2:
         out.append(RawSeries("scatter", True, color, rest_c + [xa, ya]))
     return out
+
+
+def gap_dist(C: np.ndarray, tracks: list[np.ndarray], rm: float) -> np.ndarray:
+    """Distance from each marker centre to the nearest line, bridging the gap
+    the marker itself cut out of the line: the line on either side within a
+    few marker radii, joined straight across."""
+    d = np.full(len(C), np.inf)
+    reach = 3 * rm + 4
+    for t in tracks:
+        t = t[np.argsort(t[:, 0], kind="stable")]
+        for i, (cx, cy) in enumerate(C):
+            L = t[(t[:, 0] < cx) & (t[:, 0] >= cx - reach)]
+            R = t[(t[:, 0] > cx) & (t[:, 0] <= cx + reach)]
+            if len(L) and len(R):
+                a, b = L[-1], R[0]
+            elif len(L) >= 2:
+                a, b = L[-2 if len(L) < 4 else -4], L[-1]
+            elif len(R) >= 2:
+                a, b = R[0], R[1 if len(R) < 4 else 3]
+            else:
+                continue
+            ab = b - a
+            n = float(np.hypot(*ab))
+            if n < 1e-6:
+                continue
+            q = np.array([cx, cy]) - a
+            d[i] = min(d[i], abs(ab[0] * q[1] - ab[1] * q[0]) / n)  # distance to the infinite line
+    return d
+
+
+def markers_and_lines(A, mask, cw, clip=None):
+    """Markers (blobs thicker than the line) and the lines left once they are
+    removed: (centres, marker radius, line width, tracks, blobs, holes) or None."""
+    holes = _fill_small_holes(mask, (0.04 * cw) ** 2 + 30)
+    F = mask | holes
+    Af = np.maximum(A, holes.astype(A.dtype))
+    lw = _line_width(mask)
+    tracks = []
+    for _ in range(2):
+        r = int(np.ceil(lw / 2)) + 1
+        blobs = ndi.binary_opening(F, structure=_disk(r))
+        rest = mask & ~ndi.binary_dilation(blobs, structure=np.ones((3, 3)))
+        tracks = trace_components(A, rest, lw, max_gap=max(12, int(0.03 * cw)))
+        tracks = [t for t in tracks if len(t) >= 6 and np.ptp(t[:, 0]) >= 0.03 * cw]
+        tw = _track_width(mask, tracks)
+        if tw <= 0 or abs(tw - lw) < 0.5:
+            break
+        lw = tw
+    r = int(np.ceil(lw / 2)) + 1
+    blobs = ndi.binary_opening(F, structure=_disk(r))
+    if not blobs.any():
+        return None
+    centres, typical = find_markers(Af, blobs, min_rel=0.45, clip=clip)
+    C = np.array(centres) if len(centres) else np.zeros((0, 2))
+    rm = float(np.sqrt(typical / np.pi)) if typical else 0.0
+    return C, rm, lw, tracks, blobs, holes
 
 
 # --------------------------------------------------------------------------

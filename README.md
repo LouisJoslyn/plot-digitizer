@@ -320,6 +320,27 @@ failing criterion; `tools/extras.py` describes the extra predicted series.
 | v24 / pk_v34 | gray palettes: colours on one ray from the background (black = dark gray at partial alpha) are assigned at stroke cores, preferring the colour that explains the core at full opacity; edge pixels follow the strongest neighbouring core. A darker-gray layer whose pieces end on the black layer (a thin black line never reaches full black) is merged back | 51% (152) / 26.6, gray 3 → 6 of 33 | 29% (35) / 59.6, gray 0 → 4 of 16 |
 | v28 / pk_v38 | small figures (< 700 px): when the axis reading is weak (failed, or < 75% of labels agree), read the labels again 2–3× upscaled (bicubic) and keep it if more labels agree; series stay at the original resolution (upscaled, curves break into junk: edits 27 → 40 synth, 60 → 110 PK). Lost superscript minus signs restored: pure powers of ten must rise evenly along the axis, flip the fewest signs that make them | 53% (158) / 26.7, calibration fails 25 → 14 | 29% (35) / 62.9, series found 93% → 96% |
 | v29 / pk_v39 | overlap split tuned: blobs from 1.05× a marker's area (was 1.12×), a placement must explain ≥ 6% of the ink (was 8%); 1.0× / 4% over-splits (precision fails 8 → 15, 156 pass) | 54% (161) / 26.8 | 29% (35) / 63.0 |
+| v32 / pk_v42 | from real figures (below): spines must be ≥ 80% as long as the longest candidate (a rotated axis title was taken for the left spine); labels read as CJK glyphs re-read with the English model; legend rows with descenders, legend boxes reach their symbols; one-colour "observations + fit line" layers give the markers as one series; same-colour series split by marker shape when the chain links are not drawn | 55% (164) / 24.3 | 30% (36) / 59.9 |
+
+Real figures (2026-12-03): 8 published PK figures (11 panels; kept in
+`data/real_v1/`, not in git, as they are journal figures). Unlike the synthetic
+sets they plot observations as markers with a model fit as a line of the same
+colour that does not pass through them, and black-and-white figures tell
+series apart only by marker shape. Changes from them, judged on overlays
+(`tools/diag_real.py` for axes without truth):
+- the y-axis title was taken for the left spine on 4 of 11 panels; now only
+  spine candidates ≥ 80% as long as the longest are kept (title runs are about
+  half the spine);
+- small crowded tick labels read as CJK glyphs by the bundled model are read
+  again with the English model, when present;
+- marker-shape clusters (IoU of marker outlines, lines removed, average
+  linkage) give one series per shape when chained links are not drawn: under
+  30% of links have ink along their middle (fit-style chains 9–16%, drawn
+  lines ≥ 40%). Fit lines beside markers are not emitted.
+Still wrong on real figures: x labels rotated 45° (not read); a panel with no
+x labels of its own (shared axis); filled circles, squares and triangles of one
+size merge into one cluster; coloured markers with black outlines add a black
+layer; crowded first time points.
 
 Why figures fail (v12 / pk_v22, first failing criterion): extra predicted
 series 61 / 50, low recall or coverage 51 / 19, calibration 29 / 6, a true

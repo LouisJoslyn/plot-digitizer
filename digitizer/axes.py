@@ -134,6 +134,17 @@ def _line_edge(D, group, starts, stops, axis: int, thin: int = THIN) -> Edge | N
     return Edge(float((prof * idx).sum() / prof.sum()) + 0.5, r0, r1, lo, hi, "spine")
 
 
+def _spine_groups(L: np.ndarray, min_len: float, thin: int) -> list:
+    """Thin groups of long runs. Rotated axis titles and other text can form a
+    long-ish run too, but a spine spans the whole axis: keep only groups whose
+    run is at least 80% of the longest one."""
+    groups = [g for g in group_indices(np.flatnonzero(L >= min_len)) if len(g) <= thin]
+    if not groups:
+        return groups
+    best = max(int(L[g].max()) for g in groups)
+    return [g for g in groups if L[g].max() >= 0.8 * best]
+
+
 def _spine_area(img: np.ndarray, fig_bg: np.ndarray) -> PlotArea | None:
     H, W = img.shape[:2]
     D = ink(img, fig_bg)
@@ -146,8 +157,8 @@ def _spine_area(img: np.ndarray, fig_bg: np.ndarray) -> PlotArea | None:
     Lr, Sr, Er = longest_run(mh, axis=1)
     Lc, Sc, Ec = longest_run(mv, axis=0)
     thin = max(THIN, int(0.012 * min(H, W)))  # spines thicken with dpi (1.25 pt = 5+ px at 300 dpi)
-    rgroups = [g for g in group_indices(np.flatnonzero(Lr >= LONG * W)) if len(g) <= thin]
-    cgroups = [g for g in group_indices(np.flatnonzero(Lc >= LONG * H)) if len(g) <= thin]
+    rgroups = _spine_groups(Lr, LONG * W, thin)
+    cgroups = _spine_groups(Lc, LONG * H, thin)
     if not rgroups or not cgroups:
         return None
     bottom = _line_edge(D, rgroups[-1], Sr, Er, 1, thin)

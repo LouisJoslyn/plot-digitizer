@@ -49,13 +49,36 @@ def engine():
         en = MODELS_DIR / "en_PP-OCRv4_rec_mobile.onnx"
         if os.environ.get("PLOTDIG_OCR_MODEL", "ch") == "en" and en.exists():
             kw["rec_model_path"] = str(en)
-        _ENGINE = RapidOCR(**kw)
-        # Tick labels are short. RapidOCR pads every crop to >= 320 px wide
-        # (6.7:1), wasting ~80% of the compute; the model takes any width.
-        # A modest minimum keeps single-digit labels readable.
-        _ENGINE.text_rec.rec_image_shape = [3, 48, 80]
-        _ENGINE.text_rec.rec_batch_num = 6
+        _ENGINE = _setup(RapidOCR(**kw))
     return _ENGINE
+
+
+_EN_ENGINE = None
+
+
+def en_engine():
+    """English/digits recognizer, the fallback for labels the default model
+    reads as CJK glyphs (small, crowded labels on real figures). None if the
+    model was not fetched."""
+    global _EN_ENGINE
+    en = MODELS_DIR / "en_PP-OCRv4_rec_mobile.onnx"
+    if _EN_ENGINE is None and en.exists():
+        engine()  # shares the thread settings
+        import os
+        from rapidocr_onnxruntime import RapidOCR
+        th = int(os.environ.get("PLOTDIG_OCR_THREADS", "-1"))
+        kw = dict(intra_op_num_threads=th, inter_op_num_threads=1) if th > 0 else {}
+        _EN_ENGINE = _setup(RapidOCR(rec_model_path=str(en), **kw))
+    return _EN_ENGINE
+
+
+def _setup(eng):
+    # Tick labels are short. RapidOCR pads every crop to >= 320 px wide
+    # (6.7:1), wasting ~80% of the compute; the model takes any width.
+    # A modest minimum keeps single-digit labels readable.
+    eng.text_rec.rec_image_shape = [3, 48, 80]
+    eng.text_rec.rec_batch_num = 6
+    return eng
 
 
 @dataclass
@@ -279,6 +302,15 @@ def read_labels(img: np.ndarray, labels: list[Label]) -> None:
         out, _ = rec([crops[k] for k in sel])
         for k, r in zip(sel, out):
             res[k] = r
+    # labels read as non-Latin glyphs: a second reading with the English model
+    alien = [k for k, (i, pt) in enumerate(idx) if pt == "main" and _alien(res[k][0])]
+    en = en_engine() if alien else None
+    if en is not None:
+        en.text_rec.rec_image_shape = [3, 48, 80]
+        out, _ = en.text_rec([crops[k] for k in alien])
+        for k, r in zip(alien, out):
+            if parse_label(r[0])[0] is not None:
+                res[k] = r
     for (i, part), (text, score) in zip(idx, res):
         lb = labels[i]
         if part == "main":
@@ -305,6 +337,12 @@ def read_labels(img: np.ndarray, labels: list[Label]) -> None:
                 lb.value, lb.log_hint = 10.0 ** int(m.group(1)), True
             elif t == "10":
                 lb.value = None
+
+
+def _alien(text: str) -> bool:
+    """Contains a CJK or other non-Latin glyph (never part of a tick label)."""
+    t = unicodedata.normalize("NFKC", text)
+    return any(ord(c) >= 0x2E80 for c in t)
 
 
 _FIX = str.maketrans({"−": "-", "–": "-", "—": "-", "一": "-", "~": "-", "O": "0", "o": "0", "D": "0",
