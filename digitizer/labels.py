@@ -17,11 +17,13 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from itertools import combinations
 
 import cv2
+from scipy import ndimage as ndi
 import numpy as np
 
 from .axes import PlotArea, Tick
@@ -316,7 +318,8 @@ _NUM = r"[-+]?(?:\d+\.?\d*|\.\d+)"
 
 def parse_label(text: str, sup: str = "") -> tuple[float | None, bool]:
     """Tick label text -> (value, written-as-power-of-ten)."""
-    text = text.strip()
+    text = unicodedata.normalize("NFKC", text).strip()  # fullwidth digits: "88０"
+    sup = unicodedata.normalize("NFKC", sup)
     if re.fullmatch(r"-?\d{1,3}(?:,\d{3})+", text):  # thousands separators: 1,000 / 10,000
         text = text.replace(",", "")
     t = text.translate(_FIX).replace(" ", "")
@@ -508,11 +511,96 @@ def _infer_exponents(labels: list[Label], axis: str) -> None:
         lbs[i].value, lbs[i].log_hint = 10.0 ** e, True
 
 
+def _read_missing_exponents(img: np.ndarray, labels: list[Label], bg: np.ndarray, x_limit: int | None = None) -> None:
+    """A label read as a bare "10" (or "2x10") usually lost a superscript too
+    faint for the ink threshold (tiny anti-aliased glyphs at 72-100 dpi), or
+    taken for a tick mark. Look where an exponent sits, at a lower threshold,
+    stretch its contrast and read it."""
+    def norm(lb):
+        return unicodedata.normalize("NFKC", lb.text or "").strip().translate(_FIX).replace(" ", "").rstrip(".")
+    # only on an axis written in powers of ten: plain decades (0.1, 1, 10)
+    # have no exponent to find
+    for lb in labels:
+        t = norm(lb)
+        if not lb.sup and re.fullmatch(_NUM, t) and not re.fullmatch(r"10", t):
+            return
+    todo = []
+    for lb in labels:
+        t = norm(lb)
+        if lb.sup or not re.fullmatch(rf"(?:{_NUM}x)?10", t):
+            continue
+        x0, y0, x1, y1 = lb.main_box
+        h = y1 - y0
+        wx0, wx1 = x1, int(x1 + 1.2 * h) + 1
+        wy0, wy1 = max(0, int(y0 - 0.6 * h)), int(y0 + 0.55 * h) + 1
+        if x_limit is not None:
+            wx1 = min(wx1, x_limit)
+        if wx1 > img.shape[1] or wy1 <= wy0 or wx1 - wx0 < 2:
+            continue
+        D = ink(img[wy0:wy1, wx0:wx1], bg)
+        m = D > 0.1
+        if m.sum() < 2:
+            continue
+        lab, n = ndi.label(m, structure=np.ones((3, 3)))
+        objs = ndi.find_objects(lab)
+        # glyphs: start within the window's left part, not the whole height
+        keep = [i for i, sl in enumerate(objs) if sl[1].start <= 0.7 * (wx1 - wx0) and (sl[0].stop - sl[0].start) < 0.9 * h]
+        if not keep:
+            continue
+        ys = [objs[i][0] for i in keep]
+        xs = [objs[i][1] for i in keep]
+        by0, by1 = min(a.start for a in ys), max(a.stop for a in ys)
+        bx0, bx1 = min(a.start for a in xs), max(a.stop for a in xs)
+        if by1 > 0.85 * (wy1 - wy0) + 1 and by0 > 0.3 * (wy1 - wy0):
+            continue  # sits on the baseline: next label or noise, not an exponent
+        sub = D[by0:by1, bx0:bx1] * np.isin(lab[by0:by1, bx0:bx1], [i + 1 for i in keep])
+        g = 1.0 - np.clip(sub / max(float(sub.max()), 1e-6), 0, 1)  # stretch: faint glyph -> black
+        c = (np.repeat(g[:, :, None], 3, axis=2) * 255).astype(np.uint8)
+        sc = max(1.0, 32 / max(1, c.shape[0]))
+        c = cv2.resize(c, None, fx=sc, fy=sc, interpolation=cv2.INTER_CUBIC)
+        c = cv2.copyMakeBorder(c, 8, 8, 8, 8, cv2.BORDER_CONSTANT, value=(255, 255, 255))
+        todo.append((lb, c, t))
+    if not todo:
+        return
+    rec = engine().text_rec
+    rec.rec_image_shape = [3, 48, 320]
+    out, _ = rec([c for _, c, _ in todo])
+    for (lb, _, t), (text, score) in zip(todo, out):
+        v, hint = parse_label(t, text)
+        if v is not None:
+            lb.sup, lb.value, lb.log_hint = text, v, True
+
+
+def _infer_decimals(labels: list[Label]) -> None:
+    """Tick labels of one axis share one format (matplotlib, most journals).
+    When some labels clearly show d decimals, a label read as a bare integer
+    with more than d digits lost its (faint) decimal point: "-890" -> -89.0,
+    "04" -> 0.4."""
+    norm = []
+    for lb in labels:
+        t = unicodedata.normalize("NFKC", lb.text or "").strip().translate(_FIX).replace(" ", "")
+        norm.append(t if not lb.sup and not lb.log_hint else None)
+    decs = [len(t.split(".")[1]) for t in norm if t and re.fullmatch(r"-?\d+\.\d+", t)]
+    if len(decs) < 1 or max(decs) != min(decs) or decs[0] == 0:
+        return
+    d = decs[0]
+    dec_vals = [float(t) for t in norm if t and re.fullmatch(r"-?\d+\.\d+", t)]
+    if all(v > 0 and abs(np.log10(v) - round(np.log10(v))) < 1e-9 for v in dec_vals):
+        return  # 0.1, 1, 10: plain decades legitimately mix formats
+    if len(decs) < 2 and sum(1 for t in norm if t and re.fullmatch(r"-?\d+", t)) > 3 * len(decs):
+        return  # one decimal label among many integers: trust the integers
+    for lb, t in zip(labels, norm):
+        if t and re.fullmatch(r"-?\d+", t) and len(t.lstrip("-")) > d:
+            lb.value = float(t[:len(t) - d] + "." + t[len(t) - d:])
+
+
 def calibrate(img: np.ndarray, area: PlotArea) -> tuple[AxisFit, AxisFit]:
     fits = []
     for axis, ticks, length in (("x", area.xticks, area.x1 - area.x0), ("y", area.yticks, area.y1 - area.y0)):
         labels = find_labels(img, area, axis)
         read_labels(img, labels)
+        _read_missing_exponents(img, labels, area.fig_bg, x_limit=int(area.left.r0) - 1 if axis == "y" else None)
+        _infer_decimals(labels)
         _infer_exponents(labels, axis)
         locate(labels, ticks, axis)
         fits.append(fit_axis(labels, length))

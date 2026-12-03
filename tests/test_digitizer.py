@@ -148,3 +148,21 @@ def test_error_bars_ends():
     B[46:55, 26:35] = True
     E = error_bars(A, B, np.array([[30.5, 50.5]]), rm=4.5, lw=1.0)
     assert np.isclose(E[0, 0], 20.0) and np.isnan(E[0, 1])
+
+
+def test_infer_decimals_restores_lost_points():
+    from digitizer.labels import _infer_decimals
+    lbs = _labels([(0, None, False)] * 5)
+    for lb, t in zip(lbs, ["-88.5", "-890", "-895", "-900", "-90.5"]):
+        lb.text, lb.sup = t, ""
+    _infer_decimals(lbs)
+    assert [lb.value for lb in lbs[1:4]] == [-89.0, -89.5, -90.0]
+
+
+def test_infer_decimals_leaves_plain_decades():
+    from digitizer.labels import _infer_decimals
+    lbs = _labels([(0, 10.0, False), (0, 1.0, False), (0, 0.1, False)])
+    for lb, t in zip(lbs, ["10", "1", "0.1"]):
+        lb.text, lb.sup = t, ""
+    _infer_decimals(lbs)
+    assert [lb.value for lb in lbs] == [10.0, 1.0, 0.1]
