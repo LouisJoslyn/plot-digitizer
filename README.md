@@ -1,0 +1,244 @@
+# plot-digitizer
+
+Automated plot digitizer (WebPlotDigitizer-style, but automatic) with an
+interactive editor for correcting points. Built for pulling literature data
+into mechanistic-model calibration; designed so it can later be hosted
+publicly.
+
+## Scope (decided 2026-12-02)
+
+| Topic | Decision |
+|---|---|
+| Plot types, v1 | scatter (markers), line / time course (with or without markers) |
+| Inputs | paper PDFs (use vector paths when present) and screenshots / PNG / JPG |
+| Speed | interactive: one figure, results in seconds |
+| Accuracy target | within ~1% of axis range before manual correction |
+| Figure understanding | offline by default (local OCR + CV); optional Claude vision API |
+| Users | public eventually: Python backend + browser editor |
+| Editor | drag, add/delete, reassign series, re-anchor axes, box-select |
+| Output | CSV per series + re-editable JSON project file |
+| Validation | synthetic benchmark with exact ground truth |
+
+## Roadmap
+
+0. **Benchmark and scoring**: done
+1. **Raster core**: working end to end, being tuned (see Stage 1 status)
+2. Editor: FastAPI backend + browser overlay editor, CSV/JSON export
+3. Vector-PDF path (PyMuPDF drawing paths → exact coordinates)
+4. Optional Claude mode for hard figures (labels, legends, multi-panel)
+5. Hosting
+
+## Layout
+
+```
+digitizer/            the product
+  pipeline.py         digitize(image) -> figure JSON (runs the stages below)
+  axes.py             plot area (spines or filled panel) + tick marks, sub-pixel
+  labels.py           tick-label segmentation, OCR (RapidOCR), RANSAC axis fit
+  series.py           colour layers, markers, line tracing, legend masking
+  image.py            loading, background, ink, run-length helpers
+  calibration.py      pixel <-> data mapping, least-squares fit from ticks
+  schema.py           the figure JSON format (truth, output, project file)
+bench/                benchmark
+  runner.py           run the digitizer over a truth set in parallel
+  stages.py           per-stage diagnostics (plot area / ticks, calibration)
+  generate.py         synthetic figures + exact ground truth
+  score.py            metrics
+  baselines.py        oracle / noisy reference predictors
+  overlay.py          draw truth/prediction on the image, contact sheets
+  __main__.py         CLI
+tests/
+```
+
+## Setup
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install numpy scipy matplotlib pillow pytest opencv-python-headless rapidocr-onnxruntime
+```
+
+## Benchmark usage
+
+```bash
+.venv/bin/python -m bench generate --n 300 --out data/synth_v1 --seed 0
+.venv/bin/python -m bench baseline oracle --truth data/synth_v1 --out preds/oracle
+.venv/bin/python -m bench score --truth data/synth_v1 --pred preds/oracle
+.venv/bin/python -m bench run --truth data/synth_v1 --out preds/v9          # the real digitizer
+.venv/bin/python -m bench score --truth data/synth_v1 --pred preds/v9
+.venv/bin/python -m bench.stages axes --truth data/synth_v1 -v               # stage diagnostics
+.venv/bin/python -m bench.stages cal --truth data/synth_v1 -v
+.venv/bin/python -m bench sheet --truth data/synth_v1 --out reports/sheet.png
+.venv/bin/python -m pytest -q
+```
+
+A digitizer is benchmarked by writing one figure JSON per truth file (same
+name) into a prediction folder, then running `score`.
+
+### What gets generated
+
+Each figure has a raster (`.png`, or `.jpg` for compressed variants), a vector
+`.pdf`, and a `.json` holding the truth: data points and their pixel positions,
+axis calibration, plot-area box, every labelled tick (value, pixel, raw and
+clean label text, major/minor), the legend box and the generator tags.
+
+Variation across easy / medium / hard: 1–4 series; scatter, line, line+markers
+and mixed figures; linear and log axes; 6 matplotlib styles (including gray
+backgrounds); 5 palettes including all-black series told apart only by marker
+or line style; filled and hollow markers; grids, minor ticks, despined axes;
+legends; 72–200 dpi; JPEG quality 60–95; clustered/overlapping points;
+PK-like curve shapes and nominal sampling times.
+
+### Metrics
+
+Everything is in **% of axis range** (log space on log axes); distances are 2-D.
+
+- `pass`: every series found, recall/coverage ≥ 0.95, precision ≥ 0.95,
+  mean error ≤ 1%. Effectively "needs no touch-up".
+- `edits`: editor actions needed per figure (drag + add + delete) for
+  scatter points and line vertices. This is the user-facing number to drive down.
+- `sc.rec` / `sc.prec`: scatter recall and precision (match within 2%).
+- `ln.cov` / `ln.prec`: share of the true curve found, and share of the
+  predicted polyline that lies on the true curve.
+- `err%`: median over series of the mean point error. `cal%`: axis
+  calibration error at the axis ends.
+
+Points under the legend are optional: not finding them costs nothing, but junk
+picked up from the legend still counts as a false positive.
+
+### Reference scores (synth_v1, 300 figures, seed 0)
+
+| predictor | pass | edits/fig | err% | cal% |
+|---|---|---|---|---|
+| oracle (reads truth) | 100% | 0.00 | 0.00 | 0.00 |
+| noisy: 1 px jitter, 1 px cal error, 2% missed / 2% junk | 77% | 0.71 | 0.25 | 0.30 |
+| noisy: 2.5 px jitter, 3 px cal error, 5% / 5% | 45% | 4.68 | 0.68 | 0.98 |
+
+The first noisy row is roughly a good WebPlotDigitizer session done by hand,
+so it's the bar for Stage 1.
+
+## Findings that matter for Stage 1
+
+- **Marker centre ≠ pixel centroid for asymmetric markers.** Matplotlib
+  centres markers on their bounding box. A triangle's area centroid sits
+  ⅓ of its half-height away (≈2.4 px for a 10 pt marker at 100 dpi). Locate
+  markers by bounding-box centre or by template matching, not by blob centroid.
+- **Raster noise floor.** Agg places markers on whole pixels (up to ~1 px off;
+  the direction depends on marker shape and snapping). Real matplotlib PNGs
+  carry this error. The benchmark renders at 4× and box-downsamples, so its
+  truth is accurate to ≤ 0.25 px.
+- **Few labelled major ticks.** Log axes spanning under a decade often have one
+  labelled major tick plus labelled minor ticks (`2×10^3`). Calibration must
+  use minor labels too.
+- Legends overlap data in a meaningful share of figures (109/300 have a legend).
+
+## Stage 1 status (2026-12-02)
+
+`digitize(path)` runs: plot area → ticks → tick-label OCR → RANSAC axis fit →
+grid/tick/legend clean-up → colour layers → markers / line tracing → JSON.
+
+**Benchmark (synth_v1, 300 figures):**
+
+| | pass | edits/fig | err% | notes |
+|---|---|---|---|---|
+| easy | 70% | 4.3 | 0.08 | |
+| medium | 40% | 19.9 | 0.08 | |
+| hard | 14% | 67.1 | 0.20 | |
+| overall | 41% | 30.4 | 0.11 | bar to beat: noisy_good 77% / 0.71 |
+
+By kind: plain lines 60% pass (coverage 1.00, error 0.07%), line+markers
+49%, scatter 32% (recall 0.94, precision 1.00).
+
+**Stage diagnostics:** plot area found on 100%, median edge error 0.7 px;
+ticks found 90% at 0.12 px; axis calibration within 1% on 94% of axes
+(linear 99%, log 71%).
+
+**Speed:** about 1.0 s per figure (median, one core, warm OCR), 90th percentile
+2.6 s. OCR was 1.8 s until crops stopped being padded to 320 px wide.
+
+### What fails most (in order of cost)
+
+1. **Several series in one colour** (all-black / gray palettes): lines get
+   fragmented and marker shapes are not used to tell series apart.
+2. **Calibration failures** (21 figures): crowded or overlapping minor-tick
+   labels on log axes, 72-dpi JPEGs, axis titles taken for tick labels.
+3. **Scatter**: one or two missed points in tight clusters fail "pass" even
+   at 0.94 recall.
+4. **Mixed figures** (line + scatter in one plot): series assignment.
+
+### Design notes learned on the way
+
+- Tick strokes are confirmed by starting at the axis (≤ 1 px gap); otherwise
+  tops of label digits get taken for ticks.
+- seaborn "whitegrid" draws no tick marks; label centres stand in.
+- OCR crops are built from each label's own glyph pixels; padding leaked the
+  "0" of a base into its exponent ("10²" → "12").
+- A missing decimal point (too faint at 72 dpi) is restored from the
+  unusually wide gap it leaves between glyphs.
+- On log axes a label is attached to the *longest* nearby tick, since minor
+  ticks crowd the major one.
+- Line width is measured after a first marker-removal pass; marker interiors
+  otherwise inflate it and the opening erases the markers.
+- Markers on lines: solid blobs from morphological opening first, then bumps
+  in line thickness as a fallback (hollow, x, +, small markers).
+
+## Stage 1, round 2: PK profiles, log axes, same-colour series (2026-12-02)
+
+New benchmark family `--difficulty pk` (data/pk_v1, 120 figures, seed 1):
+mean concentration–time profiles from a dose-escalation study. 3–6 dose
+cohorts, nominal sampling times (0.25 h … 168 h), mostly semi-log (80%),
+mostly black/gray (65%) so cohorts differ only by marker shape, fill and line
+style; SD error bars on 60% (both sides or upper only, with/without caps),
+log labels as 10^n, 0.1/1/10 or 1,000; sometimes cohorts dodged in x.
+Truth includes the error-bar ends (`yerr`).
+
+| PK set | pass | edits/fig | line coverage | calibration within 1% | error-bar ends found |
+|---|---|---|---|---|---|
+| before (v9 code) | 1% | 232 | 0.65 | 65% of figures | – |
+| now | 21% | 68 | 0.97 | 94% of figures | 67% (err 0.24% of axis) |
+
+Semi-log figures: 26% pass, 35 edits; black figures 25% pass, 21 edits.
+General set (synth_v1) moved from 41% → 45% pass, 30.4 → 27.1 edits
+(line+markers 49% → 58%).
+
+What changed:
+- **Axis fit chooses among candidate ticks.** Each label keeps every tick
+  within reach; the RANSAC picks the set that fits one axis model, preferring
+  ticks at the label centres. (Inward ticks are imitated by data lines
+  touching the spine, and log minor ticks repeat each decade, so "longest
+  tick" was wrong.)
+- **Plain decade labels** (1, 10, 100 or 0.1, 1, 10) force a log axis; a stray
+  "0" (the other axis's corner label) no longer vetoes the log model;
+  thousands separators parse; unreadable exponents are inferred from
+  evenly spaced neighbours; duplicate plain "10" labels are exponents lost.
+- **Spines up to ~1.2% of the image thick** (300 dpi) are accepted.
+- **Same-colour series by linking markers** (`series.link_markers`): every
+  pair of markers is scored by how much of the straight segment between them
+  is inked (outside markers and error-bar strips), and an assignment gives
+  each marker at most one successor/predecessor. Chains are series. Works
+  through crossings and dashed lines; touching markers are judged on their
+  joint ink; steep segments inside the error-bar strips are judged on their
+  middle. Runs first for every colour layer; falls back to the old tracker
+  when the chains do not explain the layer's line ink.
+- **Hollow markers**: small compact holes are filled before marker detection.
+- **Anti-aliasing fringe layers** (dark gray around black) are merged back.
+- **Legend detection** requires text-like glyph rows (tall, varied widths, one
+  baseline): rows of dashes and markers were being masked as legends.
+- **Error bars** (`series.error_bars`): from each marker's edge, walk the
+  strip at its x while (faint) ink continues. Output: per-point
+  `yerr: [[low, high], ...]` in data units (null where no bar).
+
+Still failing, by cost:
+1. **Crowded early time points** (0.25–2 h on a 72–168 h axis): markers of one
+   cohort overlap; about 1 in 4 missed vertices. A human can't resolve these
+   well either; the editor will need a fast "add point" here.
+2. **Markers clipped at the axes edge** (matplotlib clips at the axes box, so
+   a t = 0.25 h marker is half drawn): hollow ones are not detected.
+3. **Gray palettes with several grays** (0% pass): grays on one ray from the
+   background are hard to separate by colour.
+4. **Linear-scale PK** (4% pass): low-dose curves pile up near zero.
+5. Remaining log-axis misses in the general set: crowded minor-tick labels
+   ("2×10⁻²"), 72-dpi JPEG labels.
+6. One slow outlier (11 s): pairwise marker linking is O(n²) in Python.
+
+Tools: `tools/series_sheet.py` (each predicted series in its own colour),
+`tools/missed_markers.py` (where vertices are missed: crowded vs free, by
+index along the series).
