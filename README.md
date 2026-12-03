@@ -318,12 +318,17 @@ failing criterion; `tools/extras.py` describes the extra predicted series.
 | v18 / pk_v28 | drop series of ≤ 3 points next to series at least twice as long (crossing offcuts, junk); simulated first on saved predictions: ≤ 3 gains the most without losing real series, ≥ 5 starts losing them | 49% (147) / 27.5 | 25% (30) / 63.1 |
 | v21 / pk_v31 | scatter no longer read as lines: marker chains need line ink between markers (≥ 25% of line width × visible link length; touching chains need ink outside the markers), and a large thin component counts as a line piece only if elongated or long (`x` / `+` markers are isotropic) | 50% (149) / 27.3 | 26% (31) / 63.2 |
 | v24 / pk_v34 | gray palettes: colours on one ray from the background (black = dark gray at partial alpha) are assigned at stroke cores, preferring the colour that explains the core at full opacity; edge pixels follow the strongest neighbouring core. A darker-gray layer whose pieces end on the black layer (a thin black line never reaches full black) is merged back | 51% (152) / 26.6, gray 3 → 6 of 33 | 29% (35) / 59.6, gray 0 → 4 of 16 |
+| v28 / pk_v38 | small figures (< 700 px): when the axis reading is weak (failed, or < 75% of labels agree), read the labels again 2–3× upscaled (bicubic) and keep it if more labels agree; series stay at the original resolution (upscaled, curves break into junk: edits 27 → 40 synth, 60 → 110 PK). Lost superscript minus signs restored: pure powers of ten must rise evenly along the axis, flip the fewest signs that make them | 53% (158) / 26.7, calibration fails 25 → 14 | 29% (35) / 62.9, series found 93% → 96% |
 
 Why figures fail (v12 / pk_v22, first failing criterion): extra predicted
 series 61 / 50, low recall or coverage 51 / 19, calibration 29 / 6, a true
 series missed 18 / 15, low precision 4 / 5. Most extra series are pieces of
 real curves: split where same-colour cohorts cross or crowd (≈100 on PK),
 continuations not joined (≈60), duplicates (≈30).
+
+Pass rate by resolution (v24, synth): 120–200 dpi 60–80%, 100 dpi 38%,
+96 dpi 14%, 72 dpi 9%. At 72 dpi most failures were calibration.
+Nearest-neighbour upscaling of the whole figure was worse (100 dpi 22 → 14).
 
 Pass rate by plot style (v18, synth): default 72%, every other style
 26–39%, seaborn "ticks" 9%; gray palettes 3/33 (PK 0/16); 4-series figures

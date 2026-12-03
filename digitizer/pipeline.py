@@ -15,6 +15,52 @@ from .labels import calibrate
 from .series import extract_series
 
 
+UPSCALE_BELOW = 700  # longest side in pixels
+
+
+def _upscale_factor(W: int, H: int) -> int:
+    m = max(W, H)
+    if m >= UPSCALE_BELOW:
+        return 1
+    return int(min(3, max(2, round(900 / m))))
+
+
+def _upscale(img: np.ndarray, s: int) -> np.ndarray:
+    import cv2
+    return np.clip(cv2.resize(img, None, fx=s, fy=s, interpolation=cv2.INTER_CUBIC), 0, 1)
+
+
+def _calibrate(img: np.ndarray, area, fig: dict):
+    """Axis calibration. When the reading at the original resolution is weak
+    (failed, or < 75% of labels agree), small figures (screenshots, 72-100
+    dpi) are read again upscaled: label glyphs and superscripts need a few pixels each; the
+    fitted anchors are mapped back (pixel centre i + 0.5 -> s (i + 0.5)).
+    Series are extracted at the original resolution (upscaled, lines break
+    into junk). The upscaled read is kept only if more labels agree."""
+    H, W = img.shape[:2]
+    s_up = _upscale_factor(W, H)
+    fx0, fy0 = calibrate(img, area)
+
+    def weak(f):
+        return f.cal is None or f.n_inliers < max(2, 0.75 * f.n_labels)
+    if s_up > 1 and (weak(fx0) or weak(fy0)):
+        up = _upscale(img, s_up)
+        area_up = find_plot_area(up)
+        if area_up is not None:
+            fx, fy = calibrate(up, area_up)
+            better = sum(f.n_inliers for f in (fx, fy)) > sum(f.n_inliers for f in (fx0, fy0)) or weak(fx0) and fx0.cal is None or weak(fy0) and fy0.cal is None
+            if fx.cal is not None and fy.cal is not None and better:
+                from .calibration import AxisCal
+                for f in (fx, fy):
+                    f.cal = AxisCal(f.cal.scale, f.cal.p0 / s_up, f.cal.v0, f.cal.p1 / s_up, f.cal.v1)
+                    for lb in f.labels:
+                        lb.pos = None if lb.pos is None else lb.pos / s_up
+                        lb.main_box = tuple(int(v / s_up) for v in lb.main_box)
+                fig["diagnostics"]["labels_upscaled"] = s_up
+                return fx, fy
+    return fx0, fy0
+
+
 def digitize(path: str | Path, timings: bool = False) -> dict:
     path = Path(path)
     t = {"start": time.time()}
@@ -22,7 +68,6 @@ def digitize(path: str | Path, timings: bool = False) -> dict:
     H, W = img.shape[:2]
     fig = schema.new_figure(path.name, W, H)
     fig["diagnostics"] = {}
-
     area = find_plot_area(img)
     t["area"] = time.time()
     if area is None:
@@ -30,7 +75,7 @@ def digitize(path: str | Path, timings: bool = False) -> dict:
         return fig
     fig["plot_area"] = [float(v) for v in area.box]
 
-    fx, fy = calibrate(img, area)
+    fx, fy = _calibrate(img, area, fig)
     t["calibrate"] = time.time()
     fig["diagnostics"]["calibration"] = {
         ax: {"labels": [(lb.text + (f"^{lb.sup}" if lb.sup else ""), lb.value, lb.pos, lb.pos_source) for lb in f.labels],
@@ -58,7 +103,8 @@ def digitize(path: str | Path, timings: bool = False) -> dict:
             "points": pts.tolist(),
             "pixels": px.tolist(),  # image coordinates; the editor edits these
         })
-        if s.yerr_px is not None:  # error-bar ends as absolute y values (top of image = high y)
+        if s.yerr_px is not None:
+  # error-bar ends as absolute y values (top of image = high y)
             lo = fy.cal.to_data(s.yerr_px[:, 1])
             hi = fy.cal.to_data(s.yerr_px[:, 0])
             fig["series"][-1]["yerr_pixels"] = [[None if not np.isfinite(a) else float(a),

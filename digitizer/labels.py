@@ -571,6 +571,52 @@ def _read_missing_exponents(img: np.ndarray, labels: list[Label], bg: np.ndarray
             lb.sup, lb.value, lb.log_hint = text, v, True
 
 
+def _fix_exponent_signs(labels: list[Label], axis: str) -> None:
+    """A superscript minus is one or two pixels and often lost: 10^-2 reads
+    as 10^2. Pure powers of ten along an axis rise one step per equal
+    distance; when the read exponents do not, flip the fewest signs that
+    make them an evenly spaced, rising sequence."""
+    from itertools import product
+    pw = []
+    for lb in labels:
+        if lb.value is None or not lb.log_hint or lb.value <= 0:
+            continue
+        e = np.log10(lb.value)
+        if abs(e - round(e)) > 1e-6:
+            continue
+        c = lb.cx if axis == "x" else -0.5 * (lb.main_box[1] + lb.main_box[3])  # value grows up the y axis
+        pw.append((c, int(round(e)), lb))
+    if len(pw) < 3:
+        return
+    pw.sort(key=lambda r: r[0])
+    pos = np.array([r[0] for r in pw], float)
+    E = np.array([r[1] for r in pw])
+
+    def good(seq):
+        d = np.diff(seq)
+        if np.any(d <= 0):
+            return False
+        A = np.column_stack([pos, np.ones_like(pos)])
+        coef, *_ = np.linalg.lstsq(A, seq.astype(float), rcond=None)
+        return np.abs(A @ coef - seq).max() < 0.25
+    if good(E):
+        return
+    best = None
+    for signs in product((1, -1), repeat=len(E)):
+        sg = np.array(signs)
+        if np.any((sg < 0) & (E <= 0)):
+            continue  # only positive readings can have lost a minus
+        cand = E * sg
+        if good(cand):
+            flips = int((sg < 0).sum())
+            if best is None or flips < best[0]:
+                best = (flips, cand)
+    if best is None or best[0] > len(E) // 2 + 1:
+        return
+    for (_, _, lb), e in zip(pw, best[1]):
+        lb.value = 10.0 ** int(e)
+
+
 def _infer_decimals(labels: list[Label]) -> None:
     """Tick labels of one axis share one format (matplotlib, most journals).
     When some labels clearly show d decimals, a label read as a bare integer
@@ -602,6 +648,7 @@ def calibrate(img: np.ndarray, area: PlotArea) -> tuple[AxisFit, AxisFit]:
         _read_missing_exponents(img, labels, area.fig_bg, x_limit=int(area.left.r0) - 1 if axis == "y" else None)
         _infer_decimals(labels)
         _infer_exponents(labels, axis)
+        _fix_exponent_signs(labels, axis)
         locate(labels, ticks, axis)
         fits.append(fit_axis(labels, length))
     return fits[0], fits[1]

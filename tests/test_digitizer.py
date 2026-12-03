@@ -166,3 +166,13 @@ def test_infer_decimals_leaves_plain_decades():
         lb.text, lb.sup = t, ""
     _infer_decimals(lbs)
     assert [lb.value for lb in lbs] == [10.0, 1.0, 0.1]
+
+
+def test_fix_exponent_signs():
+    from digitizer.labels import _fix_exponent_signs
+    lbs = _labels([(0, 100.0, True), (0, 10.0, True), (0, 1.0, True), (0, 10.0, True)])
+    for lb, x in zip(lbs, (100, 200, 300, 400)):
+        lb.box = (x - 5, 0, x + 5, 10)
+        lb.main_box = lb.box
+    _fix_exponent_signs(lbs, "x")
+    assert [lb.value for lb in lbs] == [0.01, 0.1, 1.0, 10.0]
