@@ -196,17 +196,36 @@ def color_layers(I: np.ndarray, bg: np.ndarray, valid: np.ndarray) -> list[Layer
     if not colors:
         return []
 
-    # unmix every candidate pixel against each colour; best fit wins
+    # Unmix every candidate pixel against each colour. Colours on one ray
+    # from the background (black, dark and mid grays) fit a pixel equally
+    # well (dark gray = black at partial alpha), so the choice is made where
+    # it is unambiguous: a stroke's core is opaque, so cores take the colour
+    # that explains them at alpha near 1; every other pixel (anti-aliased
+    # edges) takes the colour of the strongest core next to it.
     P = I[cand] - bg
-    best_res = np.full(len(P), np.inf)
-    best_k = np.full(len(P), -1)
-    best_a = np.zeros(len(P))
+    K = len(colors)
+    RES = np.full((K, len(P)), np.inf)
+    AL = np.zeros((K, len(P)))
     for k, c in enumerate(colors):
         v = c - bg
         a = np.clip((P @ v) / max(v @ v, 1e-9), 0, 1.3)
-        res = np.abs(P - a[:, None] * v).max(axis=1)
-        better = (res < best_res) & (a > 0.25)
-        best_res[better], best_k[better], best_a[better] = res[better], k, a[better]
+        RES[k] = np.where(a > 0.25, np.abs(P - a[:, None] * v).max(axis=1), np.inf)
+        AL[k] = a
+    fit = RES + 0.1 * np.abs(1.0 - np.minimum(AL, 1.0))  # opaque fit preferred
+    k_core = np.argmin(fit, axis=0)
+    ys, xs = np.nonzero(cand)
+    is_core = core[ys, xs]
+    lab = np.zeros(I.shape[:2], np.int64)
+    good = is_core & (RES[k_core, np.arange(len(P))] < 0.12)
+    lab[ys[good], xs[good]] = (np.round(D[ys[good], xs[good]] * 1000).astype(np.int64) << 5) | (k_core[good] + 1)
+    near = ndi.maximum_filter(lab, size=5) & 31  # label of the strongest core within 2 px
+    k_near = near[ys, xs] - 1
+    idx = np.arange(len(P))
+    k_best = np.argmin(RES, axis=0)
+    use_near = (k_near >= 0) & np.isfinite(RES[np.maximum(k_near, 0), idx]) & (RES[np.maximum(k_near, 0), idx] < 0.12)
+    best_k = np.where(use_near, k_near, k_best)
+    best_res = RES[best_k, idx]
+    best_a = AL[best_k, idx]
     ok = best_res < 0.12
     layers = []
     ys, xs = np.nonzero(cand)
@@ -217,6 +236,21 @@ def color_layers(I: np.ndarray, bg: np.ndarray, valid: np.ndarray) -> list[Layer
         if (A > 0.35).sum() >= 8:
             layers.append(Layer(c, A, A > 0.35))
     return _merge_fringe(layers, bg)
+
+
+def _touch_share(m: np.ndarray, other: np.ndarray) -> float:
+    """Share of m's ink in components that touch `other`. A thin black line
+    between black markers never reaches full black, so it reads as a darker
+    gray layer whose pieces all end on black markers; a genuine gray series
+    connects its own markers."""
+    lab, n = ndi.label(m, structure=np.ones((3, 3)))
+    if n == 0:
+        return 0.0
+    near = ndi.binary_dilation(other, structure=np.ones((3, 3)), iterations=1)
+    hit = np.unique(lab[near & m])
+    hit = hit[hit > 0]
+    sizes = np.bincount(lab.ravel(), minlength=n + 1)
+    return float(sizes[hit].sum()) / max(float(sizes[1:].sum()), 1.0)
 
 
 def _merge_fringe(layers: list[Layer], bg: np.ndarray) -> list[Layer]:
@@ -242,8 +276,8 @@ def _merge_fringe(layers: list[Layer], bg: np.ndarray) -> list[Layer]:
             if cos < 0.99:
                 continue
             near = ndi.binary_dilation(layers[k].mask, structure=np.ones((3, 3)), iterations=2)
-            if near[layers[j].mask].mean() < 0.6:
-                continue
+            if near[layers[j].mask].mean() < 0.6 and _touch_share(layers[j].mask, layers[k].mask) < 0.7:
+                continue  # neither a fringe nor thin connecting lines of the darker layer's markers
             scale = float(np.linalg.norm(vj) / max(np.linalg.norm(vk), 1e-9))
             A = np.maximum(layers[k].alpha, layers[j].alpha * scale)
             layers[k] = Layer(layers[k].color, A, A > 0.35)
