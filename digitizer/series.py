@@ -369,7 +369,7 @@ def find_markers(A: np.ndarray, blobs: np.ndarray, min_rel: float = 0.3,
             centres.append((sl[1].start + cx, cy))
             continue
         wide = pairs and (bw > 1.4 * tw or bh > 1.4 * th) and k >= 1.2  # two markers side by side
-        if pairs and k >= 1.12 and min(sub.shape) >= 3:
+        if pairs and k >= 1.05 and min(sub.shape) >= 3:
             many = _cover(sub, tmpl, int(np.ceil(k)) + 1)  # overlapping markers of one shape
             if many is not None:
                 for x, y in many:
@@ -424,7 +424,7 @@ def _cover(sub: np.ndarray, tmpl: np.ndarray, n_max: int):
             g = win.sum() / total
             if g > bg + 1e-9:
                 best, bg = (x, y), g
-        if best is None or (locs and bg < 0.08):
+        if best is None or (locs and bg < 0.06):
             break
         x, y = best
         m[y:y + th, x:x + tw] |= foot
