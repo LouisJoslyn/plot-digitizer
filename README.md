@@ -309,9 +309,17 @@ failing criterion; `tools/extras.py` describes the extra predicted series.
 |---|---|---|---|
 | v11 / pk_v21 | baseline (round 2 code) | 45% / 27.1 | 21% / 68.1 |
 | v12 / pk_v22 | drop a series lying on top of a longer one (light marker faces, marker chain + its line traced twice) | 46% / 27.1 | 21% / 62.8 |
+| v15 / pk_v25 | scatter layers: single-marker size from the small end of the blob sizes (when many markers touch, the median blob is a pair) and split blobs much wider/taller than one marker | 46% (138, +1) / 27.3 | 21% / 62.8 |
 
 Why figures fail (v12 / pk_v22, first failing criterion): extra predicted
 series 61 / 50, low recall or coverage 51 / 19, calibration 29 / 6, a true
 series missed 18 / 15, low precision 4 / 5. Most extra series are pieces of
 real curves: split where same-colour cohorts cross or crowd (≈100 on PK),
 continuations not joined (≈60), duplicates (≈30).
+
+Scatter misses (v12, synth): 578 true points missed; 334 overlap a neighbour
+by more than half a marker, 150 touch one, 94 are isolated (whole series or
+colour layer lost). Filled circles are found almost perfectly (mean recall
+0.99); triangles, pentagons, hexagons and thin `+`/`x` markers are not
+(0.57–0.81). Applying the marker-size rule to line layers (PK) made things
+worse: error-bar caps and clipped markers sit at the small end there.

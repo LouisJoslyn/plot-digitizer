@@ -275,7 +275,7 @@ def _subpixel_center(A: np.ndarray) -> tuple[float, float]:
 
 
 def find_markers(A: np.ndarray, blobs: np.ndarray, min_rel: float = 0.3,
-                 clip: tuple | None = None) -> tuple[list[tuple[float, float]], float]:
+                 clip: tuple | None = None, pairs: bool = False) -> tuple[list[tuple[float, float]], float]:
     """Marker centres (crop coords) from a blob mask; overlapping markers split by
     template matching. Returns centres and typical marker area."""
     lab, n = ndi.label(blobs, structure=np.ones((3, 3)))
@@ -289,6 +289,12 @@ def find_markers(A: np.ndarray, blobs: np.ndarray, min_rel: float = 0.3,
     typical = float(np.median(areas[keep]))
     keep &= areas >= min_rel * typical  # line crossings and junction specks are not markers
     typical = float(np.median(areas[keep]))
+    # When many markers touch, the median blob is a pair: take the single
+    # marker from the small end of the distribution.
+    q = float(np.percentile(areas[keep], 25))
+    small = keep & (areas <= 1.35 * q) & (areas >= 0.6 * q)
+    if pairs and small.sum() >= 2 and typical > 1.45 * q:  # scatter only: caps and clipped markers fool it on lines
+        typical = float(np.median(areas[small]))
     # template: the blob closest to the typical area
     ti = int(np.argmin(np.where(keep, np.abs(areas - typical), np.inf)))
     sl = objs[ti]
@@ -328,7 +334,8 @@ def find_markers(A: np.ndarray, blobs: np.ndarray, min_rel: float = 0.3,
             cx, _ = _subpixel_center(sub)
             centres.append((sl[1].start + cx, cy))
             continue
-        if k < 1.6 or min(sub.shape) < 3:
+        wide = pairs and (bw > 1.4 * tw or bh > 1.4 * th) and k >= 1.2  # two markers side by side
+        if (k < 1.6 and not wide) or min(sub.shape) < 3:
             cx, cy = _subpixel_center(sub)
             centres.append((sl[1].start + cx, sl[0].start + cy))
             continue
@@ -775,7 +782,7 @@ def _layer_series(A, mask, color, cw, xa, ya, valid=None, clip=None, alpha=None)
         line_ids = [k for k in line_ids if k not in chains]
         other_ids = other_ids + chains
     if not line_ids:
-        centres, _ = find_markers(A, mask)  # every component is a marker
+        centres, _ = find_markers(A, mask, pairs=True)  # every component is a marker
         if len(centres) >= 2:
             out.append(RawSeries("scatter", True, color, np.array(centres) + [xa, ya]))
         return out
