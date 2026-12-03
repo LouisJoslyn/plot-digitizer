@@ -327,6 +327,12 @@ series missed 18 / 15, low precision 4 / 5. Most extra series are pieces of
 real curves: split where same-colour cohorts cross or crowd (≈100 on PK),
 continuations not joined (≈60), duplicates (≈30).
 
+Plain-line coverage misses (v29): whole stretches untraced by any series,
+flat and steep alike (miss rate 36% / 48% / 52% for < 30° / 30–60° / > 60°),
+half in black/gray palettes; converging curves where one hides the other.
+Extending a curve that ends on top of another along it (simulated) loses
+2–4 figures: many curves that end next to another really end there.
+
 Known series count (simulated with the true count on legend figures, v28 /
 pk_v38): merging same-colour pieces and dropping the smallest down to k
 lifts synth only 158 → 164, PK 35 → 36. Not worth building legend-row
