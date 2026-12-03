@@ -477,6 +477,7 @@ def _postprocess(series: list[RawSeries], cw: float) -> list[RawSeries]:
                 if sat(out[a].color) < sat(out[b].color):
                     keep[a] = False
     out = [s for s, k in zip(out, keep) if k]
+    out = _drop_duplicates(out, cw)
     # same-colour plain-line fragments that do not overlap in x: one series
     merged = []
     used = [False] * len(out)
@@ -511,6 +512,44 @@ def _postprocess(series: list[RawSeries], cw: float) -> list[RawSeries]:
             used[a] = True
             merged.append(s)
     return merged
+
+
+def _drop_duplicates(series: list[RawSeries], cw: float) -> list[RawSeries]:
+    """A series lying on top of a longer one is the same data seen twice:
+    light marker faces form their own colour layer, a marker chain and the
+    line under it are traced separately. Drop the shorter copy."""
+    if len(series) < 2:
+        return series
+
+    def polys(s):
+        P = s.pixels
+        return [P] if s.kind == "line" and len(P) > 1 else [p[None] for p in P]
+
+    def length(s):
+        P = s.pixels
+        return float(np.ptp(P[:, 0])) + 1e-3 * len(P)
+
+    order = sorted(range(len(series)), key=lambda i: -length(series[i]))
+    kept: list[int] = []
+    tol = max(2.5, 0.006 * cw)
+    for i in order:
+        t = series[i]
+        P = t.pixels
+        dup = False
+        for j in kept:
+            s = series[j]
+            Q = s.pixels
+            if len(P) == 0 or P[:, 0].min() < Q[:, 0].min() - tol or P[:, 0].max() > Q[:, 0].max() + tol:
+                continue
+            d = _polyline_dist(P, polys(s))
+            if np.mean(d <= tol) >= 0.85 and len(P) <= max(len(Q), 3) * 1.5:
+                dup = True
+                if t.yerr_px is not None and s.yerr_px is None and len(P) == len(Q):
+                    s.yerr_px = t.yerr_px
+                break
+        if not dup:
+            kept.append(i)
+    return [series[i] for i in sorted(kept)]
 
 
 def extract_series(img: np.ndarray, area: PlotArea, text_h: float = 10.0) -> tuple[list[RawSeries], list]:

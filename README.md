@@ -296,3 +296,22 @@ axes calibrated within 1% fall from 94.2% to 92.0% (synth_v1; PK 97.1% → 96.7%
 because it drops small minus signs and decimal points ("−91.3" → "91.3",
 "0.4" → "04"), and it is ~20% slower. The bundled model stays the default;
 `PLOTDIG_OCR_MODEL=en` selects the English one.
+
+## Improvement loop (from 2026-12-03)
+
+Bar: a figure **passes** when every series is found, recall/coverage ≥ 0.95,
+precision ≥ 0.95 and mean error ≤ 1% of the axis range. Target: beat the
+noisy_good baseline (77% pass, 0.71 edits/fig) on synth_v1 and pk_v1, then
+keep going. `tools/failures.py TRUTH PRED` gives each failing figure's first
+failing criterion; `tools/extras.py` describes the extra predicted series.
+
+| run | change | synth_v1 pass / edits | pk_v1 pass / edits |
+|---|---|---|---|
+| v11 / pk_v21 | baseline (round 2 code) | 45% / 27.1 | 21% / 68.1 |
+| v12 / pk_v22 | drop a series lying on top of a longer one (light marker faces, marker chain + its line traced twice) | 46% / 27.1 | 21% / 62.8 |
+
+Why figures fail (v12 / pk_v22, first failing criterion): extra predicted
+series 61 / 50, low recall or coverage 51 / 19, calibration 29 / 6, a true
+series missed 18 / 15, low precision 4 / 5. Most extra series are pieces of
+real curves: split where same-colour cohorts cross or crowd (≈100 on PK),
+continuations not joined (≈60), duplicates (≈30).
