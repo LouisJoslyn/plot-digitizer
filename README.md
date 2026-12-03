@@ -327,6 +327,14 @@ Pass rate by plot style (v18, synth): default 72%, every other style
 and gains only ~1 figure per set: failing figures nearly always have
 several problems at once.
 
+Tried and reverted (v22): splitting same-colour scatter layers by marker
+shape (size, box fill, aspect, centroid offset, hole share; clusters chosen
+by silhouette). The 9 synth figures with several same-colour scatter series
+(0 pass) got more series found and edits fell (synth 27.3 → 26.7, PK
+63.2 → 60.6), but 5 single-series figures split falsely and pass fell
+149 → 144: false splits score as well as real ones (silhouette 0.6–0.76,
+gaps up to 18). Needs another cue, e.g. the legend's marker samples.
+
 Scatter misses (v12, synth): 578 true points missed; 334 overlap a neighbour
 by more than half a marker, 150 touch one, 94 are isolated (whole series or
 colour layer lost). Filled circles are found almost perfectly (mean recall
