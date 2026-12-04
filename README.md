@@ -539,3 +539,18 @@ each legend symbol inside crowded blobs (low correlation on solid
 overlaps; no gain); rejecting long sloped blobs as dashes (also removed
 chains of overlapping early markers); keeping faint near-white tints (r05a's
 pink layer is the red fit's dashes, not the squares).
+
+**Iteration 3 (2026-12-03).** r07 truth re-read (the diamond on the y axis
+is centred at x 71, not 66). r05b: thin dark outlines of a blurred scan
+unmix as grey, so navy diamonds landed in the grey-green layer. Each
+marker's colour is now read from its own darkest ink (the core, not the
+blurred rim) and the marker moves to the series whose colour explains it
+>= 10% better, when that colour has one series (`_recolour`).
+
+| | series right | found | right series | extra |
+|---|---|---|---|---|
+| train | 8/8 | 78% | 72% | 35 |
+| test | 2/3 | 78% | 70% | 5 |
+
+Benchmarks unchanged (v39 56%, pk_v49 27%). Curve labels inside the plot
+("25 mg/kg" crossed by the dashed fit) still read as markers in r05b.

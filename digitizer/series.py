@@ -1413,6 +1413,7 @@ def _marker_series(layers: list[Layer], inked, cw, xa, ya, I, bg, handles, clip)
     # very light grays are frames and grid remnants (r05a's faint pink
     # squares fall here too: the layer holds the red fit's dashes, not them)
     out = [s for s in out if not (sat(s.color) < 0.08 and float(np.mean(s.color)) > 0.78)]
+    out = _recolour(out, I, bg, xa, ya, float(np.median([rm for _, _, rm in found])) if found else 0.0)
     # a short series beside a longer one of the same colour is a piece split
     # off it; a short series of its own colour is data (a low dose with few
     # samples above the LLOQ)
@@ -1482,6 +1483,59 @@ def _split_crowded(A, blobs, C, typical, rm, thr=0.55):
     return np.array(out)
 
 
+def _recolour(out: list[RawSeries], I, bg, xa, ya, rm: float) -> list[RawSeries]:
+    """Each marker's colour from its own darkest ink (the core, not the
+    blurred rim): a marker a lighter, greyer layer picked up (thin dark
+    outlines of a blurred scan unmix as grey) moves to the series whose
+    colour explains it clearly better, when that colour has one series."""
+    if len(out) < 2 or rm < 1:
+        return out
+    cols = [s.color for s in out]
+    by_col = {}
+    for i, c in enumerate(cols):
+        by_col.setdefault(tuple(np.round(c, 3)), []).append(i)
+    h, w = I.shape[:2]
+    r = max(1, int(round(rm)))
+    yy, xx = np.mgrid[-r:r + 1, -r:r + 1]
+    disk = (xx * xx + yy * yy) <= r * r
+    D = ink(I, bg)
+
+    def resid(px, c):
+        v = c - bg
+        a = np.clip(((px - bg) @ v) / max(float(v @ v), 1e-9), 0, 1.2)
+        return float(np.abs(px - (bg + a[:, None] * v)).max(axis=1).mean())
+    moves = []
+    for i, s in enumerate(out):
+        for j, (x, y) in enumerate(s.pixels):
+            cx, cy = int(x - xa), int(y - ya)
+            if not (r <= cx < w - r and r <= cy < h - r):
+                continue
+            sub = I[cy - r:cy + r + 1, cx - r:cx + r + 1][disk]
+            d = D[cy - r:cy + r + 1, cx - r:cx + r + 1][disk]
+            if (d > 0.3).sum() < 4:
+                continue
+            core = sub[d >= np.percentile(d[d > 0.3], 70)]
+            fits = {k: resid(core, np.array(k)) for k in by_col}
+            own = fits[tuple(np.round(s.color, 3))]
+            best = min(fits, key=fits.get)
+            if fits[best] < RECOLOUR_F * own and len(by_col[best]) == 1 and by_col[best][0] != i:
+                moves.append((i, j, by_col[best][0]))
+    if not moves:
+        return out
+    pts = [list(map(tuple, s.pixels)) for s in out]
+    drop = [set() for _ in out]
+    for i, j, t in moves:
+        drop[i].add(j)
+        pts[t].append(tuple(out[i].pixels[j]))
+    new = []
+    for i, s in enumerate(out):
+        P = np.array([p for k, p in enumerate(pts[i]) if k not in drop[i]])
+        if len(P) >= 2:
+            P = P[np.argsort(P[:, 0], kind="stable")]
+            new.append(RawSeries(s.kind, s.markers, s.color, P))
+    return new
+
+
 def _unmix(Isub: np.ndarray, bg, c) -> np.ndarray:
     """Pixels explained as colour c over the background at alpha > 0.35."""
     v = c - bg
@@ -1528,6 +1582,7 @@ def _legend_protos(I, bg, L, handles, r_open, rm, layers):
 
 
 SPLIT_CROWDED = True
+RECOLOUR_F = 0.9  # recolour a marker when another colour fits its core this much better
 THICK_F = 0.95  # blob thickness vs the figure's markers (r05a: 0.75 keeps dashes, 1.0 drops small markers)
 DEBUG = None  # set to a list to collect per-layer (colour, filled mask, blobs)
 LINK_INK = 0.3  # measured: fit-style chains 0.09-0.16, drawn links >= 0.40
