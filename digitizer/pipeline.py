@@ -33,6 +33,20 @@ def _upscale(img: np.ndarray, s: float) -> np.ndarray:
     return np.clip(cv2.resize(img, None, fx=s, fy=s, interpolation=cv2.INTER_CUBIC), 0, 1)
 
 
+def _scale_area(area, s: float):
+    """The plot area of the figure upscaled by s (continuous coordinates)."""
+    from dataclasses import replace
+    from .axes import Edge, Tick
+
+    def edge(e):
+        return None if e is None else Edge(e.pos * s, int(e.r0 * s), int(np.ceil((e.r1 + 1) * s)) - 1,
+                                           int(e.lo * s), int(np.ceil(e.hi * s)), e.kind)
+    return replace(area, x0=area.x0 * s, y0=area.y0 * s, x1=area.x1 * s, y1=area.y1 * s,
+                   left=edge(area.left), bottom=edge(area.bottom),
+                   xticks=[Tick(t.pos * s, int(round(t.length * s)), t.source) for t in area.xticks],
+                   yticks=[Tick(t.pos * s, int(round(t.length * s)), t.source) for t in area.yticks])
+
+
 def _calibrate(img: np.ndarray, area, fig: dict):
     """Axis calibration. When the reading at the original resolution is weak
     (failed, or < 75% of labels agree), small figures (screenshots, 72-100
@@ -104,7 +118,7 @@ def digitize(path: str | Path, timings: bool = False, partial: bool = False,
     hs = [lb.main_box[3] - lb.main_box[1] for lb in fx.labels + fy.labels]
     text_h = float(np.median(hs)) if hs else 10.0
     s_up = (MARKER_SIDE / max(W, H)) if markers_only and max(W, H) < 0.9 * MARKER_SIDE else 1
-    area_up = find_plot_area(_upscale(img, s_up)) if s_up > 1 else None
+    area_up = _scale_area(area, s_up) if s_up > 1 else None
     if area_up is not None:
         # small figures (screenshots, figures saved small): markers of a few
         # pixels lose their shape; read them upscaled and map back

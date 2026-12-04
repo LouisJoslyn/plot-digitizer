@@ -407,7 +407,7 @@ def _subpixel_center(A: np.ndarray) -> tuple[float, float]:
 
 def find_markers(A: np.ndarray, blobs: np.ndarray, min_rel: float = 0.3,
                  clip: tuple | None = None, pairs: bool = False,
-                 split_k: float = 1.05) -> tuple[list[tuple[float, float]], float]:
+                 split_k: float = 1.05, typical_hint: float | None = None) -> tuple[list[tuple[float, float]], float]:
     """Marker centres (crop coords) from a blob mask; overlapping markers split by
     template matching. Returns centres and typical marker area. With pairs,
     blobs of >= split_k typical areas are split by covering them with copies
@@ -429,6 +429,11 @@ def find_markers(A: np.ndarray, blobs: np.ndarray, min_rel: float = 0.3,
     small = keep & (areas <= 1.35 * q) & (areas >= 0.6 * q)
     if pairs and split_k < 1.5 and small.sum() >= 2 and typical > 1.45 * q:  # scatter only: caps and clipped markers fool it on lines
         typical = float(np.median(areas[small]))
+    if typical_hint is not None and keep.sum() < 3:  # too few blobs to tell one marker from several
+        typical = float(typical_hint)
+        keep = areas >= min_rel * typical
+        if not keep.any():
+            return [], typical
     # template: the blob closest to the typical area
     ti = int(np.argmin(np.where(keep, np.abs(areas - typical), np.inf)))
     sl = objs[ti]
@@ -467,6 +472,17 @@ def find_markers(A: np.ndarray, blobs: np.ndarray, min_rel: float = 0.3,
             cy = (sl[0].stop - bw / 2) if cT else (sl[0].start + bw / 2)
             cx, _ = _subpixel_center(sub)
             centres.append((sl[1].start + cx, cy))
+            continue
+        if i == ti and k >= split_k and typical_hint is not None and keep.sum() < 3:
+            # the template is this blob itself: split its pixels into
+            # round(k) compact groups
+            ys_, xs_ = np.nonzero(sub > 0)
+            from scipy.cluster.vq import kmeans2
+            pts = np.column_stack([xs_, ys_]).astype(float)
+            n_k = int(round(k))
+            cents, _ = kmeans2(pts, pts[np.linspace(0, len(pts) - 1, n_k).astype(int)], minit="matrix", seed=0)
+            for x, y in cents:
+                centres.append((sl[1].start + x + 0.5, sl[0].start + y + 0.5))
             continue
         wide = pairs and (bw > 1.4 * tw or bh > 1.4 * th) and k >= max(1.2, split_k)  # two markers side by side
         if pairs and k >= split_k and min(sub.shape) >= 3:
@@ -1260,6 +1276,19 @@ def _marker_series(layers: list[Layer], inked, cw, xa, ya, I, bg, handles, clip)
             mask = mask | (dark & ndi.binary_dilation(mask, structure=np.ones((3, 3)), iterations=2))
         grown.append((L, mask))
     prepared = grown
+    # one marker size for the figure: a layer with one or two blobs (two
+    # touching markers) cannot tell a marker from a pair by itself
+    all_areas = []
+    for L, mask in prepared:
+        gap = ndi.binary_closing(mask, structure=_disk(int(np.ceil(lw)) + 1)) & ~mask & inked
+        Fq = (mask | gap) | _fill_small_holes(mask | gap, (0.04 * cw) ** 2 + 30)
+        b = ndi.binary_opening(Fq, structure=_disk(r_open))
+        lab_, n_ = ndi.label(b, structure=np.ones((3, 3)))
+        if n_:
+            ar = ndi.sum(b, lab_, index=np.arange(1, n_ + 1))
+            ar = ar[ar >= 0.45 * np.median(ar)]
+            all_areas.extend(ar.tolist())
+    hint = float(np.median(all_areas)) if all_areas else None
     for L, mask in prepared:
         # a line of another colour drawn over a marker cuts it in two: its
         # pixels, closed over by this layer, are the marker's own
@@ -1274,7 +1303,8 @@ def _marker_series(layers: list[Layer], inked, cw, xa, ya, I, bg, handles, clip)
         if not blobs.any():
             continue
         Af = np.maximum(A, holes.astype(A.dtype))
-        centres, typical = find_markers(Af, blobs, min_rel=0.45, clip=clip, pairs=True, split_k=1.6)
+        centres, typical = find_markers(Af, blobs, min_rel=0.45, clip=clip, pairs=True, split_k=1.6,
+                                        typical_hint=hint)
         if not centres:
             continue
         C = np.array(centres)
