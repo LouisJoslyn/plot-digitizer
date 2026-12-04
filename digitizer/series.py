@@ -100,11 +100,12 @@ def _texty(chain, text_h: float) -> bool:
     return bool(tall and varied and baseline)
 
 
-def find_legend(I: np.ndarray, bg: np.ndarray, text_h: float) -> list[tuple[int, int, int, int]]:
+def find_legend(I: np.ndarray, bg: np.ndarray, text_h: float, entries: bool = False):
     """Legend boxes inside the plot crop: rows of >= 4 glyph-sized components,
     similar height, aligned bottoms, small gaps, low-saturation (text) colour.
     Returns boxes (x0, y0, x1, y1) in crop coords, extended left over the
-    legend handles."""
+    legend handles. With entries=True also the handle box of every legend
+    row (the symbol left of its text): (boxes, handles)."""
     D = ink(I, bg)
     sat = I.max(axis=2) - I.min(axis=2)
     textish = (D > 0.35) & (sat < 0.25)
@@ -112,7 +113,7 @@ def find_legend(I: np.ndarray, bg: np.ndarray, text_h: float) -> list[tuple[int,
     glyphs = [tuple(st[i, :4]) for i in range(1, n)
               if 0.3 * text_h <= st[i, 3] <= 1.6 * text_h and st[i, 2] <= 1.5 * text_h]
     if len(glyphs) < 4:
-        return []
+        return ([], []) if entries else []
     glyphs.sort(key=lambda g: (g[1] + g[3], g[0]))
     words = []  # chains of horizontally adjacent glyphs sharing a baseline
     used = set()
@@ -140,28 +141,58 @@ def find_legend(I: np.ndarray, bg: np.ndarray, text_h: float) -> list[tuple[int,
             words.append((min(c[0] for c in chain), min(c[1] for c in chain),
                           max(c[0] + c[2] for c in chain), max(c[1] + c[3] for c in chain)))
     if not words:
-        return []
+        return ([], []) if entries else []
     # stack words into legend blocks (left-aligned lines close together)
     words.sort(key=lambda b: b[1])
     blocks = []
+    members = []
     for b in words:
-        for blk in blocks:
+        for bi, blk in enumerate(blocks):
             if abs(b[0] - blk[0]) <= 1.5 * text_h and b[1] - blk[3] <= 1.2 * text_h:
                 blk[1], blk[2], blk[3] = min(blk[1], b[1]), max(blk[2], b[2]), max(blk[3], b[3])
                 blk[0] = min(blk[0], b[0])
+                members[bi].append(b)
                 break
         else:
             blocks.append(list(b))
+            members.append([b])
     out = []
+    handles = []
     ink_any = D > 0.25
+    H = I.shape[0]
     for x0, y0, x1, y1 in blocks:
         lh = text_h
+        # text rows: runs of inked rows in the (left-aligned) text column;
+        # rows whose words were not read as text (a lone "1" before "mg/kg")
+        # still count when they continue the block
+        col = ink_any[:, x0:x1].any(axis=1)
+        runs, y = [], 0
+        while y < H:
+            if col[y]:
+                e = y
+                while e + 1 < H and col[e + 1]:
+                    e += 1
+                runs.append((y, e + 1))
+                y = e + 1
+            else:
+                y += 1
+        runs = [r for r in runs if 0.4 * lh <= r[1] - r[0] <= 1.8 * lh]
+        rows = [r for r in runs if r[1] > y0 and r[0] < y1]
+        if rows:
+            lo, hi = min(r[0] for r in rows), max(r[1] for r in rows)
+            for r in sorted(runs, key=lambda r: -r[0]):  # upwards
+                if r[1] <= lo and lo - r[1] <= 1.0 * lh and ink_any[r[0]:r[1], x0:x0 + int(lh)].any():
+                    rows.append(r); lo = r[0]
+            for r in sorted(runs):  # downwards
+                if r[0] >= hi and r[0] - hi <= 1.0 * lh and ink_any[r[0]:r[1], x0:x0 + int(lh)].any():
+                    rows.append(r); hi = r[1]
+            y0, y1 = min(y0, lo), max(y1, hi)
         # the legend handles (markers, line samples) sit left of the text:
-        # follow ink in the text rows leftwards, across gaps under 1.5 lines
+        # follow ink in the text rows leftwards, across gaps under 3.5 lines
         left = x0 - 3.2 * lh
         cols = ink_any[max(0, y0):y1].any(axis=0)
         x, gap = x0 - 1, 0
-        while x >= max(0, int(x0 - 8 * lh)) and gap <= 1.5 * lh:
+        while x >= max(0, int(x0 - 8 * lh)) and gap <= 3.5 * lh:
             if cols[x]:
                 left, gap = min(left, x - 0.3 * lh), 0
             else:
@@ -169,7 +200,12 @@ def find_legend(I: np.ndarray, bg: np.ndarray, text_h: float) -> list[tuple[int,
             x -= 1
         out.append((int(max(0, left)), int(max(0, y0 - 0.8 * lh)),
                     int(min(I.shape[1], x1 + 0.8 * lh)), int(min(I.shape[0], y1 + 0.8 * lh))))
-    return out
+        if entries and x0 - left > 0.8 * lh:
+            for r0, r1 in sorted(set(rows)):
+                pad = 0.3 * lh
+                handles.append((int(max(0, left)), int(max(0, r0 - pad)),
+                                int(x0 - 0.2 * lh), int(min(H, r1 + pad))))
+    return (out, handles) if entries else out
 
 
 # --------------------------------------------------------------------------
@@ -251,7 +287,52 @@ def color_layers(I: np.ndarray, bg: np.ndarray, valid: np.ndarray) -> list[Layer
         A[ys[sel], xs[sel]] = np.clip(best_a[sel], 0, 1)
         if (A > 0.35).sum() >= 8:
             layers.append(Layer(c, A, A > 0.35))
-    return _merge_fringe(layers, bg)
+    return _absorb_outlines(_merge_fringe(layers, bg))
+
+
+def _absorb_outlines(layers: list[Layer]) -> list[Layer]:
+    """Markers filled with one colour and outlined in another (black, or the
+    darker shade the fit line is drawn in) split into a fill layer and an
+    outline layer; the outline layer then reads as hollow markers of a
+    series of its own. When most of a layer's compact blobs (lines removed
+    by an opening) are ringed by another layer's ink, the ring pixels are
+    given to the fill layer."""
+    if len(layers) < 2:
+        return layers
+    st = np.ones((3, 3), bool)
+    for a in range(len(layers)):
+        A = layers[a]
+        core = ndi.binary_opening(A.mask, structure=_disk(2))
+        lab, n = ndi.label(core, structure=st)
+        if n < 3:
+            continue
+        objs = ndi.find_objects(lab)
+        blobs = [i + 1 for i, sl in enumerate(objs) if (lab[sl] == i + 1).sum() >= 12]
+        if len(blobs) < 3:
+            continue
+        for b in range(len(layers)):
+            if b == a:
+                continue
+            B = layers[b]
+            ringed = []
+            for i in blobs:
+                sl = objs[i - 1]
+                y0, y1 = max(sl[0].start - 4, 0), sl[0].stop + 4
+                x0, x1 = max(sl[1].start - 4, 0), sl[1].stop + 4
+                m = lab[y0:y1, x0:x1] == i
+                ring = ndi.binary_dilation(m, structure=st, iterations=3) & ~A.mask[y0:y1, x0:x1]
+                if ring.sum() >= 4 and B.mask[y0:y1, x0:x1][ring].mean() >= 0.4:
+                    ringed.append(i)
+            if len(ringed) < 3 or len(ringed) < 0.4 * len(blobs):
+                continue
+            zone = ndi.binary_dilation(np.isin(lab, ringed), structure=st, iterations=4) & B.mask
+            alpha = A.alpha.copy()
+            alpha[zone] = 1.0
+            layers[a] = A = Layer(A.color, alpha, alpha > 0.35)
+            Ba = B.alpha.copy()
+            Ba[zone] = 0.0
+            layers[b] = Layer(B.color, Ba, Ba > 0.35)
+    return [L for L in layers if L.mask.sum() >= 8]
 
 
 def _touch_share(m: np.ndarray, other: np.ndarray) -> float:
@@ -325,9 +406,12 @@ def _subpixel_center(A: np.ndarray) -> tuple[float, float]:
 
 
 def find_markers(A: np.ndarray, blobs: np.ndarray, min_rel: float = 0.3,
-                 clip: tuple | None = None, pairs: bool = False) -> tuple[list[tuple[float, float]], float]:
+                 clip: tuple | None = None, pairs: bool = False,
+                 split_k: float = 1.05) -> tuple[list[tuple[float, float]], float]:
     """Marker centres (crop coords) from a blob mask; overlapping markers split by
-    template matching. Returns centres and typical marker area."""
+    template matching. Returns centres and typical marker area. With pairs,
+    blobs of >= split_k typical areas are split by covering them with copies
+    of the typical marker."""
     lab, n = ndi.label(blobs, structure=np.ones((3, 3)))
     if n == 0:
         return [], 0.0
@@ -343,7 +427,7 @@ def find_markers(A: np.ndarray, blobs: np.ndarray, min_rel: float = 0.3,
     # marker from the small end of the distribution.
     q = float(np.percentile(areas[keep], 25))
     small = keep & (areas <= 1.35 * q) & (areas >= 0.6 * q)
-    if pairs and small.sum() >= 2 and typical > 1.45 * q:  # scatter only: caps and clipped markers fool it on lines
+    if pairs and split_k < 1.5 and small.sum() >= 2 and typical > 1.45 * q:  # scatter only: caps and clipped markers fool it on lines
         typical = float(np.median(areas[small]))
     # template: the blob closest to the typical area
     ti = int(np.argmin(np.where(keep, np.abs(areas - typical), np.inf)))
@@ -384,8 +468,8 @@ def find_markers(A: np.ndarray, blobs: np.ndarray, min_rel: float = 0.3,
             cx, _ = _subpixel_center(sub)
             centres.append((sl[1].start + cx, cy))
             continue
-        wide = pairs and (bw > 1.4 * tw or bh > 1.4 * th) and k >= 1.2  # two markers side by side
-        if pairs and k >= 1.05 and min(sub.shape) >= 3:
+        wide = pairs and (bw > 1.4 * tw or bh > 1.4 * th) and k >= max(1.2, split_k)  # two markers side by side
+        if pairs and k >= split_k and min(sub.shape) >= 3:
             many = _cover(sub, tmpl, int(np.ceil(k)) + 1)  # overlapping markers of one shape
             if many is not None:
                 for x, y in many:
@@ -522,30 +606,39 @@ def _trim_edges(img, area, xa, xb, ya, yb):
 
 
 def _mask_ticks(I, area, xa, ya, bg, depth=12, half=3):
-    """Blank small windows at tick positions along all four edges (inward and
-    mirrored ticks live there)."""
+    """Blank small windows at tick positions along all four spines (inward
+    and mirrored ticks live there). Only neutral ink is blanked: coloured
+    markers sitting on an axis at a tick keep their shape."""
     h, w = I.shape[:2]
     # only inward ticks (and their mirrors) are drawn inside the plot; outward
     # ticks leave the inside alone, and blanking there would cut markers
     # sitting on the axes (PK profiles start right at the left spine)
     if not any(t.source == "in" for t in area.xticks + area.yticks):
         return I
+    neutral = (I.max(axis=2) - I.min(axis=2)) < 0.2
+    L, R = int(area.x0) - xa, int(np.ceil(area.x1)) - xa
+    T, B = int(area.y0) - ya, int(np.ceil(area.y1)) - ya
+
+    def blank(ys, xs):
+        win = np.zeros((h, w), bool)
+        win[ys, xs] = True
+        I[win & neutral] = bg
     for t in area.xticks:
         if t.source == "edge":
             continue
         c = int(round(t.pos)) - xa
         if 0 <= c < w:
             sl = slice(max(0, c - half), min(w, c + half + 1))
-            I[:depth, sl] = bg
-            I[h - depth:, sl] = bg
+            blank(slice(max(0, T), max(0, T + depth)), sl)
+            blank(slice(max(0, B - depth), max(0, B + 1)), sl)
     for t in area.yticks:
         if t.source == "edge":
             continue
         r = int(round(t.pos)) - ya
         if 0 <= r < h:
             sl = slice(max(0, r - half), min(h, r + half + 1))
-            I[sl, :depth] = bg
-            I[sl, w - depth:] = bg
+            blank(sl, slice(max(0, L), max(0, L + depth)))
+            blank(sl, slice(max(0, R - depth), max(0, R + 1)))
     return I
 
 
@@ -666,22 +759,66 @@ def _drop_duplicates(series: list[RawSeries], cw: float) -> list[RawSeries]:
     return [series[i] for i in sorted(kept)]
 
 
-def extract_series(img: np.ndarray, area: PlotArea, text_h: float = 10.0) -> tuple[list[RawSeries], list]:
+def prepare_crop(img: np.ndarray, area: PlotArea, text_h: float = 10.0):
+    """The plot-area crop the series are read from: (I, valid, xa, xb, ya, yb,
+    legends, raw_ink) with grid and ticks erased and legends masked out of
+    `valid`; raw_ink is the ink before erasing (axis lines through markers);
+    None when the area is too small."""
     xa, xb = int(np.ceil(area.x0)) + 2, int(np.floor(area.x1)) - 2
     ya, yb = int(np.ceil(area.y0)) + 2, int(np.floor(area.y1)) - 2
     if xb - xa < 10 or yb - ya < 10:
-        return [], []
+        return None
     xa, xb, ya, yb = _trim_edges(img, area, xa, xb, ya, yb)
     bg = area.panel_bg
-    I = _erase_grid(img[ya:yb, xa:xb], area, xa, ya)
+    # PK profiles start at t = 0 on the left spine and fall to the bottom one:
+    # markers straddle the axes. The crop reaches a few pixels past both
+    # spines; there neutral ink (spine, outward ticks, labels) is blanked,
+    # so coloured markers on the axes keep their full shape.
+    m = int(max(10, round(0.025 * max(img.shape[:2]))))
+    xe, ye = max(0, xa - m), min(img.shape[0], yb + m)
+    I = img[ya:ye, xe:xb].copy()
+    raw_ink = ink(I, bg) > 0.15
+    edge = np.zeros(I.shape[:2], bool)
+    edge[:, :xa - xe + 1] = True
+    edge[yb - ya - 1:, :] = True
+    neutral = (I.max(axis=2) - I.min(axis=2)) < 0.2
+    I[edge & neutral] = bg
+    xa, yb = xe, ye
+    I = _erase_grid(I, area, xa, ya)
     I = _mask_ticks(I, area, xa, ya, bg)
     valid = np.ones(I.shape[:2], bool)
-    legends = find_legend(I, bg, text_h)
+    # legends may sit above the plot area (no top spine): search from the
+    # top of the figure to the right edge; boxes in crop coords (y may be < 0)
+    E = img[:ye, xe:].copy()
+    E[ya:ye, :xb - xe] = I
+    legends, handles = find_legend(E, bg, text_h, entries=True)
+    legends = [(x0, y0 - ya, x1, y1 - ya) for x0, y0, x1, y1 in legends]
+    legends = [b for b in legends if b[3] > 0 and b[0] < xb - xe]
+    uniq = []
+    for h in handles:  # overlapping legend blocks repeat their rows
+        if not any(min(h[3], u[3]) - max(h[1], u[1]) > 0.5 * (h[3] - h[1]) and
+                   min(h[2], u[2]) - max(h[0], u[0]) > 0 for u in uniq):
+            uniq.append(h)
+    handles = [(x0, y0 - ya, x1, y1 - ya) for x0, y0, x1, y1 in uniq]
     for x0, y0, x1, y1 in legends:
-        valid[y0:y1, x0:x1] = False
+        valid[max(0, y0):max(0, y1), x0:x1] = False
+    return I, valid, xa, xb, ya, yb, legends, raw_ink, (handles, E, ya)
 
+
+def extract_series(img: np.ndarray, area: PlotArea, text_h: float = 10.0,
+                   markers_only: bool = False) -> tuple[list[RawSeries], list]:
+    r = prepare_crop(img, area, text_h)
+    if r is None:
+        return [], []
+    I, valid, xa, xb, ya, yb, legends, raw_ink, handles = r
+    bg = area.panel_bg
     out = []
     cw = xb - xa
+    if markers_only:
+        out = _marker_series(color_layers(I, bg, valid), raw_ink, cw, xa, ya, I, bg, handles,
+                             (area.x0 - xa, area.y0 - ya, area.x1 - xa, area.y1 - ya))
+        legends_img = [(x0 + xa, y0 + ya, x1 + xa, y1 + ya) for x0, y0, x1, y1 in legends]
+        return out, legends_img
     for L in color_layers(I, bg, valid):
         mask = L.mask
         lab, n = ndi.label(mask, structure=np.ones((3, 3)))
@@ -963,6 +1100,11 @@ def _split_same_shape(P: np.ndarray, rm: float) -> list[np.ndarray]:
     full = [c for c in cols if len(c) == k]
     if k < 2 or len(full) < 2 or len(full) < 0.3 * len(cols):
         return [P]
+    # stacked series sit apart (dose groups a decade or more apart); two
+    # detections of one marker, or overlapping replicates, do not
+    gaps = [np.diff(np.sort(P[c, 1])).min() for c in full]
+    if np.median(gaps) < 2.5 * rm:
+        return [P]
     lab = np.full(len(P), -1)
     fx, fy = [], []
     for c in full:
@@ -1028,6 +1170,234 @@ def _shape_series(A, mask, color, cw, xa, ya, clip=None, alpha=None):
     return out
 
 
+def _merge_interleaved(groups: list[np.ndarray], rm: float) -> list[np.ndarray]:
+    """Shape groups are separate series only when they share sampling times:
+    columns where both have a marker, well apart in y. Two groups of one
+    series (a marker shape distorted by the line through some of them)
+    alternate along one curve and never share a column."""
+    groups = [g for g in groups if len(g)]
+
+    def shared(a, b):
+        n = 0
+        for x, y in a:
+            near = b[np.abs(b[:, 0] - x) <= 0.5 * rm]
+            n += bool(len(near)) and float(np.min(np.abs(near[:, 1] - y))) > 2 * rm
+        return n
+    merged = True
+    while merged and len(groups) > 1:
+        merged = False
+        for i in range(len(groups)):
+            for j in range(i + 1, len(groups)):
+                if shared(groups[i], groups[j]) < 2:
+                    groups[i] = np.vstack([groups[i], groups[j]])
+                    del groups[j]
+                    merged = True
+                    break
+            if merged:
+                break
+    return groups
+
+
+def _marker_series(layers: list[Layer], inked, cw, xa, ya, I, bg, handles, clip) -> list[RawSeries]:
+    """Markers-only extraction (observed data; fit lines and error bars are
+    not wanted). Per colour layer: marker centres (lines removed by an
+    opening wider than the line), grouped by marker shape, each shape split
+    into stacked same-shape series. Across layers: a marker found in a dark
+    neutral layer where a coloured layer has one is the coloured marker's
+    outline, not a marker of its own.
+
+    A legend names the series: each legend row's symbol is a shape prototype
+    for its colour layer, and every marker joins the prototype it resembles
+    most. Without a legend, shapes are clustered."""
+    handles, E, ey = handles  # handle boxes (crop coords), legend search image, its row offset
+    found = []  # (layer colour, centres (n, 2) crop coords, rm)
+    prepared = []
+    for L in layers:
+        mask = L.mask.copy()
+        lab, n = ndi.label(mask, structure=np.ones((3, 3)))
+        if n:
+            sizes = ndi.sum(mask, lab, index=np.arange(1, n + 1))
+            mask[np.isin(lab, 1 + np.flatnonzero(sizes < 3))] = False
+        if mask.sum() >= 8:
+            prepared.append((L, mask))
+    if not prepared:
+        return []
+    # one stroke width for the figure: a layer of markers alone has no line
+    # to measure, and its marker interiors would inflate the estimate
+    lws, wts = [], []
+    for L, m in prepared:
+        lw0 = _line_width(m)
+        b0 = ndi.binary_opening(m, structure=_disk(int(np.ceil(lw0 / 2)) + 1))
+        rest = m & ~ndi.binary_dilation(b0, structure=np.ones((3, 3)))
+        tracks = [t for t in trace_components(L.alpha * m, rest, lw0, max_gap=max(12, int(0.03 * cw)))
+                  if len(t) >= 6 and np.ptp(t[:, 0]) >= 0.03 * cw]
+        tw = _track_width(m, tracks)
+        if tw > 0:
+            lws.append(tw); wts.append(sum(len(t) for t in tracks))
+    if lws:
+        o = np.argsort(lws)
+        cum = np.cumsum(np.array(wts)[o])
+        lw = float(np.array(lws)[o][np.searchsorted(cum, 0.5 * cum[-1])])
+    else:
+        lw = float(np.median([_line_width(m) for _, m in prepared]))
+    r_open = int(np.ceil(lw / 2)) + 1
+    def sat(c):
+        return float(np.max(c) - np.min(c))
+    # outlines: a fill layer's marker includes the darker ink (black, or a
+    # darker shade of its own hue) hugging it
+    grown = []
+    for L, mask in prepared:
+        if sat(L.color) >= 0.25:
+            dark = np.zeros_like(mask)
+            for L2, m2 in prepared:
+                if L2 is L:
+                    continue
+                neutral_dark = sat(L2.color) < 0.25 and float(np.mean(L2.color)) < 0.45
+                shade = (np.all(L2.color <= L.color + 0.05) and float(np.sum(L2.color)) < 0.85 * float(np.sum(L.color))
+                         and int(np.argmax(L2.color)) == int(np.argmax(L.color)))
+                if neutral_dark or shade:
+                    dark |= m2
+            mask = mask | (dark & ndi.binary_dilation(mask, structure=np.ones((3, 3)), iterations=2))
+        grown.append((L, mask))
+    prepared = grown
+    for L, mask in prepared:
+        # a line of another colour drawn over a marker cuts it in two: its
+        # pixels, closed over by this layer, are the marker's own
+        gap = ndi.binary_closing(mask, structure=_disk(int(np.ceil(lw)) + 1)) & ~mask & inked
+        mask = mask | gap
+        A = np.where(gap, 1.0, L.alpha * mask).astype(np.float32)
+        holes = _fill_small_holes(mask, (0.04 * cw) ** 2 + 30)
+        F = mask | holes
+        blobs = ndi.binary_opening(F, structure=_disk(r_open))
+        if DEBUG is not None:
+            DEBUG.append((L.color, F, blobs))
+        if not blobs.any():
+            continue
+        Af = np.maximum(A, holes.astype(A.dtype))
+        centres, typical = find_markers(Af, blobs, min_rel=0.45, clip=clip, pairs=True, split_k=1.6)
+        if not centres:
+            continue
+        C = np.array(centres)
+        rm = float(np.sqrt(typical / np.pi))
+        if rm < 1.2 * lw or rm < 2:
+            continue  # line pieces, not markers
+        protos = _legend_protos(E, bg, L, [(x0, y0 + ey, x1, y1 + ey) for x0, y0, x1, y1 in handles],
+                                r_open, rm, [Lq for Lq, _ in prepared])
+        groups = [C]
+        if len(protos) >= 2:
+            # one canvas in legend-search coords: the crop's markers and the
+            # legend symbols
+            Fp = np.zeros(E.shape[:2], bool)
+            Hp = np.zeros(E.shape[:2], bool)
+            h_, w_ = F.shape
+            Fp[ey:ey + h_, :w_] = F
+            Hp[ey:ey + h_, :w_] = holes
+            Cp = []
+            for (x0, y0, x1, y1), pm, ph, pc in protos:
+                Fp[y0:y1, x0:x1] |= pm
+                Hp[y0:y1, x0:x1] |= ph
+                Cp.append(pc)
+            Call = np.vstack([C + [0, ey], np.array(Cp)])
+            D = _shape_dist(Fp.astype(np.float32), Hp, Call, rm)[:len(C), len(C):]
+            lab = np.argmin(D, axis=1)
+            groups = [C[lab == k] for k in range(len(protos)) if (lab == k).any()]
+        elif not protos and len(C) >= 8:
+            D = _shape_dist(np.maximum(A, holes.astype(A.dtype)), holes, C, rm)
+            # shape prototypes from markers standing clear of the others:
+            # overlapping markers share distorted outlines and would cluster
+            # among themselves
+            dc = np.hypot(C[:, None, 0] - C[None, :, 0], C[:, None, 1] - C[None, :, 1])
+            np.fill_diagonal(dc, np.inf)
+            clear = dc.min(1) > 2.2 * rm
+            lab = np.zeros(len(C), int)
+            if clear.sum() >= 8:
+                lab[clear] = _shape_clusters(D[np.ix_(clear, clear)])
+            else:
+                lab = _shape_clusters(D)
+            ids, counts = np.unique(lab[lab > 0], return_counts=True)
+            big = [int(k) for k, m in zip(ids, counts) if m >= 3]
+            if len(big) >= 2 and counts[np.isin(ids, big)].sum() >= 0.6 * max(clear.sum(), 1):
+                for i in np.flatnonzero(~np.isin(lab, big)):
+                    lab[i] = big[int(np.argmin([np.median(D[i, lab == k]) for k in big]))]
+                groups = _merge_interleaved([C[lab == k] for k in big], rm)
+        groups = [Q for P in groups for Q in _split_same_shape(P, rm)]
+        found.append((L.color, groups, rm))
+
+    def sat(c):
+        return float(np.max(c) - np.min(c))
+    # a marker another layer also found is one marker seen twice (a fill and
+    # its outline, or a marker and a darker line through it): the more
+    # saturated layer keeps it (the fill)
+    out = []
+    for k, (c, groups, rm) in enumerate(found):
+        rivals = [np.vstack(g) for j, (c2, g, _) in enumerate(found)
+                  if j != k and (sat(c2), j) > (sat(c), k)]
+        R = np.vstack(rivals) if rivals else np.zeros((0, 2))
+        for P in groups:
+            if len(R):
+                d = np.min(np.hypot(P[:, None, 0] - R[None, :, 0], P[:, None, 1] - R[None, :, 1]), axis=1)
+                P = P[d > 0.8 * rm]
+            if len(P) >= 2:
+                P = P[np.argsort(P[:, 0], kind="stable")]
+                out.append(RawSeries("scatter", True, c, P + [xa, ya]))
+    out = [s for s in out if not (sat(s.color) < 0.08 and float(np.mean(s.color)) > 0.78)]
+    # a short series beside a longer one of the same colour is a piece split
+    # off it; a short series of its own colour is data (a low dose with few
+    # samples above the LLOQ)
+    keep = []
+    for s in out:
+        same = [t for t in out if t is not s and np.abs(t.color - s.color).max() < 0.1]
+        if len(s.pixels) <= 2 and same and max(len(t.pixels) for t in same) >= 2 * len(s.pixels):
+            continue
+        keep.append(s)
+    return keep
+
+
+def _unmix(Isub: np.ndarray, bg, c) -> np.ndarray:
+    """Pixels explained as colour c over the background at alpha > 0.35."""
+    v = c - bg
+    a = np.clip(((Isub - bg) @ v) / max(float(v @ v), 1e-9), 0, 1.3)
+    res = np.abs(Isub - (bg + a[..., None] * v)).max(axis=-1)
+    return (res < 0.12) & (a > 0.35)
+
+
+def _legend_protos(I, bg, L, handles, r_open, rm, layers):
+    """Legend symbols drawn in layer L's colour: [(box, filled mask, holes,
+    centre)] with the symbol's pixels in its handle box (crop coords). The
+    legend is masked out of the layers, so its pixels are unmixed here. A
+    handle that is only a line sample has no symbol."""
+    out = []
+    for x0, y0, x1, y1 in handles:
+        if x1 - x0 < 3 or y1 - y0 < 3:
+            continue
+        sub = I[y0:y1, x0:x1]
+        own = {id(L2): _unmix(sub, bg, L2.color) for L2 in layers}
+        m = own[id(L)]
+        if m.sum() < 0.3 * np.pi * rm * rm:
+            continue
+        # the symbol belongs to the layer that colours most of it
+        if max(int(v.sum()) for v in own.values()) > m.sum() and float(np.max(L.color) - np.min(L.color)) < 0.25:
+            continue
+        D = ink(sub, bg) > 0.35
+        m = m | (D & ndi.binary_dilation(m, structure=np.ones((3, 3)), iterations=2))
+        h = _fill_small_holes(m, 4 * rm * rm + 30)
+        F = m | h
+        b = ndi.binary_opening(F, structure=_disk(r_open))
+        lab, n = ndi.label(b, structure=np.ones((3, 3)))
+        if n == 0:
+            continue
+        sizes = ndi.sum(b, lab, index=np.arange(1, n + 1))
+        k = int(np.argmax(sizes)) + 1
+        if sizes[k - 1] < 0.4 * np.pi * rm * rm or sizes[k - 1] > 3 * np.pi * rm * rm:
+            continue
+        sl = ndi.find_objects(lab)[k - 1]
+        cx, cy = _subpixel_center((lab[sl] == k).astype(np.float32))
+        keep = ndi.binary_dilation(lab == k, structure=_disk(r_open + 1))
+        out.append(((x0, y0, x1, y1), F & keep, h & keep, (x0 + sl[1].start + cx, y0 + sl[0].start + cy)))
+    return out
+
+
+DEBUG = None  # set to a list to collect per-layer (colour, filled mask, blobs)
 LINK_INK = 0.3  # measured: fit-style chains 0.09-0.16, drawn links >= 0.40
 
 

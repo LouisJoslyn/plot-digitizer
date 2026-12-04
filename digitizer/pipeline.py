@@ -25,7 +25,10 @@ def _upscale_factor(W: int, H: int) -> int:
     return int(min(3, max(2, round(900 / m))))
 
 
-def _upscale(img: np.ndarray, s: int) -> np.ndarray:
+MARKER_SIDE = 1000  # markers are read with the figure's longest side scaled up to this
+
+
+def _upscale(img: np.ndarray, s: float) -> np.ndarray:
     import cv2
     return np.clip(cv2.resize(img, None, fx=s, fy=s, interpolation=cv2.INTER_CUBIC), 0, 1)
 
@@ -100,7 +103,19 @@ def digitize(path: str | Path, timings: bool = False, partial: bool = False,
 
     hs = [lb.main_box[3] - lb.main_box[1] for lb in fx.labels + fy.labels]
     text_h = float(np.median(hs)) if hs else 10.0
-    raw, legends = extract_series(img, area, text_h)
+    s_up = (MARKER_SIDE / max(W, H)) if markers_only and max(W, H) < 0.9 * MARKER_SIDE else 1
+    area_up = find_plot_area(_upscale(img, s_up)) if s_up > 1 else None
+    if area_up is not None:
+        # small figures (screenshots, figures saved small): markers of a few
+        # pixels lose their shape; read them upscaled and map back
+        # (continuous coordinates: pixel i spans [i, i + 1])
+        raw, legends = extract_series(_upscale(img, s_up), area_up, text_h * s_up, markers_only=True)
+        for r in raw:
+            r.pixels = np.asarray(r.pixels, float) / s_up
+        legends = [tuple(int(v / s_up) for v in b) for b in legends]
+        fig["diagnostics"]["series_upscaled"] = s_up
+    else:
+        raw, legends = extract_series(img, area, text_h, markers_only=markers_only)
     t["series"] = time.time()
     fig["diagnostics"]["legend_boxes"] = [list(map(int, b)) for b in legends]
 
