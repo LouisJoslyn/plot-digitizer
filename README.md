@@ -554,3 +554,23 @@ blurred rim) and the marker moves to the series whose colour explains it
 
 Benchmarks unchanged (v39 56%, pk_v49 27%). Curve labels inside the plot
 ("25 mg/kg" crossed by the dashed fit) still read as markers in r05b.
+
+## Structure-first digitization (2026-12-03, in progress)
+
+Pixel heuristics alone kept trading one figure against another. The new flow
+splits the job: **structure** (panels, legend titles + legend symbol positions,
+axis anchors where tick labels are unreadable, sampling times) comes from a
+reader (a person or a vision model); **localisation** is done in pixels; then
+**review** with click-snapping.
+- `digitize(..., hints=[{name, color, patch}], area_box=, axes=)`: legend-seeded
+  colour layers, legend symbols as shape templates, series named by legend title.
+- `digitizer/snap.py`: time-grid snapping (per series colour, marker centres as
+  distance-transform peaks at each sampling time; replicates mode; hollow
+  markers by ring correlation) and `refine_clicks` (approximate clicks snapped
+  to the marker centre: ring correlation for hollow, deepest point for filled).
+- `tools/run_spec.py data/real_v2/spec.json`: runs a spec (crops, series, axes,
+  times, fixes), combines linked linear/log panels (keeps the more precise
+  reading per point), writes overlays to `reports/spec_runs/`.
+
+Status: new figures 1 (4 panels), 2, 6, 3A digitized and reviewed; 3B, 4, 5,
+7, 8 (partly run), 9-14 and the 8 earlier figures not yet done.

@@ -42,6 +42,7 @@ class RawSeries:
     pixels: np.ndarray  # (n, 2) image coords (x, y), drawing order
     score: float = 1.0
     yerr_px: np.ndarray | None = None  # (n, 2) error-bar ends (top y, bottom y), image coords; nan = none
+    name: str | None = None  # legend title, when the series was named by a hint
 
 
 @dataclass
@@ -49,6 +50,7 @@ class Layer:
     color: np.ndarray
     alpha: np.ndarray  # (h, w) coverage of this colour
     mask: np.ndarray = field(default=None)
+    seed: int = -1  # index of the hinted series colour this layer was seeded with
 
 
 # --------------------------------------------------------------------------
@@ -211,7 +213,7 @@ def find_legend(I: np.ndarray, bg: np.ndarray, text_h: float, entries: bool = Fa
 # --------------------------------------------------------------------------
 # colours
 # --------------------------------------------------------------------------
-def color_layers(I: np.ndarray, bg: np.ndarray, valid: np.ndarray) -> list[Layer]:
+def color_layers(I: np.ndarray, bg: np.ndarray, valid: np.ndarray, seeds=None) -> list[Layer]:
     D = ink(I, bg)
     cand = (D > 0.15) & valid
     if cand.sum() < 10:
@@ -245,6 +247,13 @@ def color_layers(I: np.ndarray, bg: np.ndarray, valid: np.ndarray) -> list[Layer
             continue
         if all(np.abs(m - cc).max() > 0.12 for cc in colors):
             colors.append(m)
+    n_seed = 0
+    if seeds:
+        # hinted series colours (read from the legend symbols) come first;
+        # found colours close to one of them are that colour
+        seeds = [np.asarray(c, float) for c in seeds]
+        colors = seeds + [c for c in colors if all(np.abs(c - q).max() > 0.12 for q in seeds)]
+        n_seed = len(seeds)
     if not colors:
         return []
 
@@ -286,7 +295,9 @@ def color_layers(I: np.ndarray, bg: np.ndarray, valid: np.ndarray) -> list[Layer
         A = np.zeros(I.shape[:2], np.float32)
         A[ys[sel], xs[sel]] = np.clip(best_a[sel], 0, 1)
         if (A > 0.35).sum() >= 8:
-            layers.append(Layer(c, A, A > 0.35))
+            layers.append(Layer(c, A, A > 0.35, k if k < n_seed else -1))
+        elif k < n_seed:
+            layers.append(Layer(c, A, A > 0.35, k))
     return _absorb_outlines(_merge_fringe(layers, bg))
 
 
@@ -328,10 +339,10 @@ def _absorb_outlines(layers: list[Layer]) -> list[Layer]:
             zone = ndi.binary_dilation(np.isin(lab, ringed), structure=st, iterations=4) & B.mask
             alpha = A.alpha.copy()
             alpha[zone] = 1.0
-            layers[a] = A = Layer(A.color, alpha, alpha > 0.35)
+            layers[a] = A = Layer(A.color, alpha, alpha > 0.35, A.seed)
             Ba = B.alpha.copy()
             Ba[zone] = 0.0
-            layers[b] = Layer(B.color, Ba, Ba > 0.35)
+            layers[b] = Layer(B.color, Ba, Ba > 0.35, B.seed)
     return [L for L in layers if L.mask.sum() >= 8]
 
 
@@ -366,8 +377,8 @@ def _merge_fringe(layers: list[Layer], bg: np.ndarray) -> list[Layer]:
             continue
         vk = layers[k].color - bg
         for j in order[a_i + 1:]:
-            if j in gone:
-                continue
+            if j in gone or layers[j].seed >= 0:
+                continue  # a hinted series colour is never merged away
             vj = layers[j].color - bg
             cos = float(vk @ vj / max(np.linalg.norm(vk) * np.linalg.norm(vj), 1e-9))
             if cos < 0.99:
@@ -377,7 +388,7 @@ def _merge_fringe(layers: list[Layer], bg: np.ndarray) -> list[Layer]:
                 continue  # neither a fringe nor thin connecting lines of the darker layer's markers
             scale = float(np.linalg.norm(vj) / max(np.linalg.norm(vk), 1e-9))
             A = np.maximum(layers[k].alpha, layers[j].alpha * scale)
-            layers[k] = Layer(layers[k].color, A, A > 0.35)
+            layers[k] = Layer(layers[k].color, A, A > 0.35, layers[k].seed)
             gone.add(j)
     return [L for i, L in enumerate(layers) if i not in gone]
 
@@ -829,7 +840,7 @@ def prepare_crop(img: np.ndarray, area: PlotArea, text_h: float = 10.0):
 
 
 def extract_series(img: np.ndarray, area: PlotArea, text_h: float = 10.0,
-                   markers_only: bool = False) -> tuple[list[RawSeries], list]:
+                   markers_only: bool = False, hints=None) -> tuple[list[RawSeries], list]:
     r = prepare_crop(img, area, text_h)
     if r is None:
         return [], []
@@ -838,8 +849,18 @@ def extract_series(img: np.ndarray, area: PlotArea, text_h: float = 10.0,
     out = []
     cw = xb - xa
     if markers_only:
-        out = _marker_series(color_layers(I, bg, valid), raw_ink, cw, xa, ya, I, bg, handles,
-                             (area.x0 - xa, area.y0 - ya, area.x1 - xa, area.y1 - ya))
+        seeds = None
+        if hints:
+            # one layer per distinct hinted colour; hints of one colour (black
+            # and white figures) share it and are told apart by shape
+            seeds = []
+            for h in hints:
+                j = next((i for i, c in enumerate(seeds) if np.abs(c - h["color"]).max() < 0.1), None)
+                if j is None:
+                    seeds.append(np.asarray(h["color"], float)); j = len(seeds) - 1
+                h["seed"] = j
+        out = _marker_series(color_layers(I, bg, valid, seeds=seeds), raw_ink, cw, xa, ya, I, bg, handles,
+                             (area.x0 - xa, area.y0 - ya, area.x1 - xa, area.y1 - ya), hints=hints)
         legends_img = [(x0 + xa, y0 + ya, x1 + xa, y1 + ya) for x0, y0, x1, y1 in legends]
         return out, legends_img
     for L in color_layers(I, bg, valid):
@@ -1221,7 +1242,7 @@ def _merge_interleaved(groups: list[np.ndarray], rm: float) -> list[np.ndarray]:
     return groups
 
 
-def _marker_series(layers: list[Layer], inked, cw, xa, ya, I, bg, handles, clip) -> list[RawSeries]:
+def _marker_series(layers: list[Layer], inked, cw, xa, ya, I, bg, handles, clip, hints=None) -> list[RawSeries]:
     """Markers-only extraction (observed data; fit lines and error bars are
     not wanted). Per colour layer: marker centres (lines removed by an
     opening wider than the line), grouped by marker shape, each shape split
@@ -1351,6 +1372,49 @@ def _marker_series(layers: list[Layer], inked, cw, xa, ya, I, bg, handles, clip)
         # hollowness from thick ink: a hollow marker's outline and a line
         # through it are thin and drop out of an opening, a solid fill stays
         Hq = F & ~ndi.binary_opening(mask, structure=_disk(r_open))
+        if hints is not None:
+            # the series are given (legend titles and symbols): this layer's
+            # markers go to the hinted series of its colour, by symbol shape
+            idx = [k for k, h in enumerate(hints) if h["seed"] == L.seed]
+            if L.seed < 0 or not idx:
+                continue  # a fit line's or the text's colour
+            names = [hints[k]["name"] for k in idx]
+            if len(idx) == 1:
+                found.append((L.color, [C], rm, names))
+                continue
+            pats = [hints[k]["patch"] for k in idx]
+            ph_ = max(p.shape[0] for p in pats)
+            canvas = np.ones((ph_, sum(p.shape[1] for p in pats), 3), np.float32) * bg
+            boxes, x = [], 0
+            for p in pats:
+                canvas[:p.shape[0], x:x + p.shape[1]] = p
+                boxes.append((x, 0, x + p.shape[1], p.shape[0]))
+                x += p.shape[1]
+            got = _legend_protos(canvas, bg, L, boxes, r_open, rm, [Lq for Lq, _ in prepared], any_layer=True)
+            by_box = {b: g for g in got for b in [g[0]]}
+            h_, w_ = F.shape
+            W2 = max(w_, canvas.shape[1])
+            Fp = np.zeros((h_ + ph_, W2), bool)
+            Hp = np.zeros((h_ + ph_, W2), bool)
+            Fp[:h_, :w_] = F
+            Hp[:h_, :w_] = Hq
+            Cp, keep_k = [], []
+            for j, b in enumerate(boxes):
+                if b not in by_box:
+                    continue
+                (x0, y0, x1, y1), pm, phh, pc = by_box[b]
+                Fp[h_ + y0:h_ + y1, x0:x1] |= pm
+                Hp[h_ + y0:h_ + y1, x0:x1] |= phh
+                Cp.append((pc[0], pc[1] + h_))
+                keep_k.append(j)
+            if len(Cp) < 2:
+                found.append((L.color, [C], rm, [names[keep_k[0] if keep_k else 0]]))
+                continue
+            Call = np.vstack([C, np.array(Cp)])
+            D = _shape_dist(Fp.astype(np.float32), Hp, Call, rm)[:len(C), len(C):]
+            lab = np.argmin(D, axis=1)
+            found.append((L.color, [C[lab == k] for k in range(len(Cp))], rm, [names[j] for j in keep_k]))
+            continue
         protos = _legend_protos(E, bg, L, [(x0, y0 + ey, x1, y1 + ey) for x0, y0, x1, y1 in handles],
                                 r_open, rm, [Lq for Lq, _ in prepared])
         groups = [C]
@@ -1391,7 +1455,7 @@ def _marker_series(layers: list[Layer], inked, cw, xa, ya, I, bg, handles, clip)
                     lab[i] = big[int(np.argmin([np.median(D[i, lab == k]) for k in big]))]
                 groups = _merge_interleaved([C[lab == k] for k in big], rm)
         groups = [Q for P in groups for Q in _split_same_shape(P, rm)]
-        found.append((L.color, groups, rm))
+        found.append((L.color, groups, rm, [None] * len(groups)))
 
     def sat(c):
         return float(np.max(c) - np.min(c))
@@ -1399,21 +1463,25 @@ def _marker_series(layers: list[Layer], inked, cw, xa, ya, I, bg, handles, clip)
     # its outline, or a marker and a darker line through it): the more
     # saturated layer keeps it (the fill)
     out = []
-    for k, (c, groups, rm) in enumerate(found):
-        rivals = [np.vstack(g) for j, (c2, g, _) in enumerate(found)
-                  if j != k and (sat(c2), j) > (sat(c), k)]
+    for k, (c, groups, rm, names) in enumerate(found):
+        rivals = [] if hints is not None else [  # hinted series may overlap: keep both
+            np.vstack(g) for j, (c2, g, _, _) in enumerate(found) if j != k and (sat(c2), j) > (sat(c), k)]
         R = np.vstack(rivals) if rivals else np.zeros((0, 2))
-        for P in groups:
+        for P, nm in zip(groups, names):
             if len(R):
                 d = np.min(np.hypot(P[:, None, 0] - R[None, :, 0], P[:, None, 1] - R[None, :, 1]), axis=1)
                 P = P[d > 0.8 * rm]
-            if len(P) >= 2:
+            if len(P) >= (1 if nm else 2):
                 P = P[np.argsort(P[:, 0], kind="stable")]
-                out.append(RawSeries("scatter", True, c, P + [xa, ya]))
+                out.append(RawSeries("scatter", True, c, P + [xa, ya], name=nm))
+    if hints is not None:
+        order = {h["name"]: k for k, h in enumerate(hints)}
+        out.sort(key=lambda s: order.get(s.name, len(order)))
+        return out
     # very light grays are frames and grid remnants (r05a's faint pink
     # squares fall here too: the layer holds the red fit's dashes, not them)
     out = [s for s in out if not (sat(s.color) < 0.08 and float(np.mean(s.color)) > 0.78)]
-    out = _recolour(out, I, bg, xa, ya, float(np.median([rm for _, _, rm in found])) if found else 0.0)
+    out = _recolour(out, I, bg, xa, ya, float(np.median([f[2] for f in found])) if found else 0.0)
     # a short series beside a longer one of the same colour is a piece split
     # off it; a short series of its own colour is data (a low dose with few
     # samples above the LLOQ)
@@ -1544,7 +1612,7 @@ def _unmix(Isub: np.ndarray, bg, c) -> np.ndarray:
     return (res < 0.12) & (a > 0.35)
 
 
-def _legend_protos(I, bg, L, handles, r_open, rm, layers):
+def _legend_protos(I, bg, L, handles, r_open, rm, layers, any_layer=False):
     """Legend symbols drawn in layer L's colour: [(box, filled mask, holes,
     centre)] with the symbol's pixels in its handle box (crop coords). The
     legend is masked out of the layers, so its pixels are unmixed here. A
@@ -1556,10 +1624,10 @@ def _legend_protos(I, bg, L, handles, r_open, rm, layers):
         sub = I[y0:y1, x0:x1]
         own = {id(L2): _unmix(sub, bg, L2.color) for L2 in layers}
         m = own[id(L)]
-        if m.sum() < 0.3 * np.pi * rm * rm:
+        if m.sum() < (0.2 if any_layer else 0.3) * np.pi * rm * rm:
             continue
         # the symbol belongs to the layer that colours most of it
-        if max(int(v.sum()) for v in own.values()) > m.sum() and float(np.max(L.color) - np.min(L.color)) < 0.25:
+        if not any_layer and max(int(v.sum()) for v in own.values()) > m.sum() and float(np.max(L.color) - np.min(L.color)) < 0.25:
             continue
         D = ink(sub, bg) > 0.35
         m = m | (D & ndi.binary_dilation(m, structure=np.ones((3, 3)), iterations=2))
@@ -1572,7 +1640,7 @@ def _legend_protos(I, bg, L, handles, r_open, rm, layers):
             continue
         sizes = ndi.sum(b, lab, index=np.arange(1, n + 1))
         k = int(np.argmax(sizes)) + 1
-        if sizes[k - 1] < 0.4 * np.pi * rm * rm or sizes[k - 1] > 3 * np.pi * rm * rm:
+        if sizes[k - 1] < (0.25 if any_layer else 0.4) * np.pi * rm * rm or sizes[k - 1] > 3 * np.pi * rm * rm:
             continue
         sl = ndi.find_objects(lab)[k - 1]
         cx, cy = _subpixel_center((lab[sl] == k).astype(np.float32))

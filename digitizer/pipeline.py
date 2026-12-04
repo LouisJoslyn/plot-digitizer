@@ -79,7 +79,8 @@ def _calibrate(img: np.ndarray, area, fig: dict):
 
 
 def digitize(path: str | Path, timings: bool = False, partial: bool = False,
-             markers_only: bool = True) -> dict:
+             markers_only: bool = True, hints: list[dict] | None = None,
+             area_box: list[float] | None = None, axes: dict | None = None) -> dict:
     """Digitize a figure image. With partial=True (the editor), a figure whose
     axes did not both calibrate still gets its series as pixels, and the axis
     that did calibrate is kept: the user sets only the missing anchors.
@@ -87,7 +88,16 @@ def digitize(path: str | Path, timings: bool = False, partial: bool = False,
     markers_only (the default) keeps the observed data only: one scatter
     series of marker centres per marker series, no plain lines (model fits)
     and no error bars. markers_only=False is the full extraction the synth
-    and PK benchmarks score (lines, error bars)."""
+    and PK benchmarks score (lines, error bars).
+
+    hints (markers mode): the figure's series as its legend gives them,
+    [{"name": legend title, "color": rgb 0-1, "patch": rgb image of the
+    legend symbol}], in this order. Then the output has exactly these series,
+    named by their titles; colours and symbol shapes come from the patches.
+
+    area_box ([x0, y0, x1, y1], image pixels) gives the plot area when it is
+    not found; axes ({"x": AxisCal dict, "y": ...}) gives an axis calibration
+    (tick labels too small to read) and replaces the one read."""
     path = Path(path)
     t = {"start": time.time()}
     img = load_rgb(path)
@@ -95,13 +105,28 @@ def digitize(path: str | Path, timings: bool = False, partial: bool = False,
     fig = schema.new_figure(path.name, W, H)
     fig["diagnostics"] = {"mode": "markers" if markers_only else "full"}
     area = find_plot_area(img)
+    if area is None and area_box is not None:
+        from .axes import PlotArea
+        from .image import border_background
+        bgc = border_background(img)
+        area = PlotArea(*map(float, area_box), None, None, bgc, bgc, "spines")
     t["area"] = time.time()
     if area is None:
         fig["diagnostics"]["error"] = "plot area not found"
         return fig
     fig["plot_area"] = [float(v) for v in area.box]
 
-    fx, fy = _calibrate(img, area, fig)
+    if axes is not None and all(a in axes for a in ("x", "y")):
+        from .labels import AxisFit
+        from .calibration import AxisCal
+        fx, fy = (AxisFit(AxisCal.from_dict(axes[a]), 2, 2, 0.0, []) for a in ("x", "y"))
+    else:
+        fx, fy = _calibrate(img, area, fig)
+        if axes is not None:
+            from .calibration import AxisCal
+            for a, f in (("x", fx), ("y", fy)):
+                if a in axes:
+                    f.cal = AxisCal.from_dict(axes[a])
     t["calibrate"] = time.time()
     fig["diagnostics"]["calibration"] = {
         ax: {"labels": [(lb.text + (f"^{lb.sup}" if lb.sup else ""), lb.value, lb.pos, lb.pos_source) for lb in f.labels],
@@ -126,13 +151,15 @@ def digitize(path: str | Path, timings: bool = False, partial: bool = False,
         # small figures (screenshots, figures saved small): markers of a few
         # pixels lose their shape; read them upscaled and map back
         # (continuous coordinates: pixel i spans [i, i + 1])
-        raw, legends = extract_series(_upscale(img, s_up), area_up, text_h * s_up, markers_only=True)
+        hs = None if hints is None else [dict(h, patch=_upscale(h["patch"], s_up)) for h in hints]
+        raw, legends = extract_series(_upscale(img, s_up), area_up, text_h * s_up, markers_only=True, hints=hs)
         for r in raw:
             r.pixels = np.asarray(r.pixels, float) / s_up
         legends = [tuple(int(v / s_up) for v in b) for b in legends]
         fig["diagnostics"]["series_upscaled"] = s_up
     else:
-        raw, legends = extract_series(img, area, text_h, markers_only=markers_only)
+        raw, legends = extract_series(img, area, text_h, markers_only=markers_only,
+                                      hints=None if hints is None else [dict(h) for h in hints])
     t["series"] = time.time()
     fig["diagnostics"]["legend_boxes"] = [list(map(int, b)) for b in legends]
 
@@ -145,7 +172,7 @@ def digitize(path: str | Path, timings: bool = False, partial: bool = False,
         else:  # partial: values come once the user sets the missing anchors
             pts = np.full((len(px), 2), np.nan)
         fig["series"].append({
-            "name": f"Series {i + 1}",
+            "name": s.name or f"Series {i + 1}",
             "kind": "scatter" if markers_only else s.kind,
             "markers": bool(s.markers),
             "color": mcolors.to_hex(np.clip(s.color, 0, 1)),

@@ -20,6 +20,8 @@ if len(sys.argv) > 9:
     for k, S in enumerate(T["series"]):
         for px, py in S["pixels"]:
             X, Y = (px - x0) * s, (py - y0) * s
+            d.ellipse([X - 5, Y - 5, X + 5, Y + 5], outline=(255, 255, 255), width=3)
             d.ellipse([X - 4, Y - 4, X + 4, Y + 4], outline=pal[k % 9], width=2)
-            d.text((X + 5, Y - 12), str(k), fill=pal[k % 9])
+            d.rectangle([X + 5, Y - 13, X + 13, Y - 2], fill=(255, 255, 255))
+            d.text((X + 6, Y - 13), str(k), fill=pal[k % 9])
 im.save(out)
