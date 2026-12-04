@@ -115,7 +115,10 @@ def digitize(path: str | Path, timings: bool = False, partial: bool = False,
     else:
         fig["axes"] = {"x": fx.cal.to_dict(), "y": fy.cal.to_dict()}
 
-    hs = [lb.main_box[3] - lb.main_box[1] for lb in fx.labels + fy.labels]
+    # text height from the y tick labels (horizontal; x labels may be
+    # rotated, and a rotated label's box is much taller than its glyphs)
+    hy = [lb.main_box[3] - lb.main_box[1] for lb in fy.labels]
+    hs = hy if len(hy) >= 2 else [lb.main_box[3] - lb.main_box[1] for lb in fx.labels + fy.labels]
     text_h = float(np.median(hs)) if hs else 10.0
     s_up = (MARKER_SIDE / max(W, H)) if markers_only and max(W, H) < 0.9 * MARKER_SIDE else 1
     area_up = _scale_area(area, s_up) if s_up > 1 else None

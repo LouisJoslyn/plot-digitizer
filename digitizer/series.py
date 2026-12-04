@@ -429,6 +429,13 @@ def find_markers(A: np.ndarray, blobs: np.ndarray, min_rel: float = 0.3,
     small = keep & (areas <= 1.35 * q) & (areas >= 0.6 * q)
     if pairs and split_k < 1.5 and small.sum() >= 2 and typical > 1.45 * q:  # scatter only: caps and clipped markers fool it on lines
         typical = float(np.median(areas[small]))
+    if split_k >= 1.5 and keep.sum() >= 3:
+        # stacked replicates make the median blob a pair; a marker is as
+        # wide as it is tall, so a blob of n markers in a row is n times
+        # longer than wide: scale each blob's area by short / long side
+        bh_ = np.array([o[0].stop - o[0].start for o in objs], float)
+        bw_ = np.array([o[1].stop - o[1].start for o in objs], float)
+        typical = float(np.median((areas * np.minimum(bh_, bw_) / np.maximum(np.maximum(bh_, bw_), 1))[keep]))
     if typical_hint is not None and keep.sum() < 3:  # too few blobs to tell one marker from several
         typical = float(typical_hint)
         keep = areas >= min_rel * typical
@@ -1240,7 +1247,7 @@ def _marker_series(layers: list[Layer], inked, cw, xa, ya, I, bg, handles, clip)
         return []
     # one stroke width for the figure: a layer of markers alone has no line
     # to measure, and its marker interiors would inflate the estimate
-    lws, wts = [], []
+    lws, wts, own_lw = [], [], {}
     for L, m in prepared:
         lw0 = _line_width(m)
         b0 = ndi.binary_opening(m, structure=_disk(int(np.ceil(lw0 / 2)) + 1))
@@ -1250,6 +1257,7 @@ def _marker_series(layers: list[Layer], inked, cw, xa, ya, I, bg, handles, clip)
         tw = _track_width(m, tracks)
         if tw > 0:
             lws.append(tw); wts.append(sum(len(t) for t in tracks))
+            own_lw[id(L)] = tw
     if lws:
         o = np.argsort(lws)
         cum = np.cumsum(np.array(wts)[o])
@@ -1278,7 +1286,7 @@ def _marker_series(layers: list[Layer], inked, cw, xa, ya, I, bg, handles, clip)
     prepared = grown
     # one marker size for the figure: a layer with one or two blobs (two
     # touching markers) cannot tell a marker from a pair by itself
-    all_areas = []
+    all_areas, all_thick = [], []
     for L, mask in prepared:
         gap = ndi.binary_closing(mask, structure=_disk(int(np.ceil(lw)) + 1)) & ~mask & inked
         Fq = (mask | gap) | _fill_small_holes(mask | gap, (0.04 * cw) ** 2 + 30)
@@ -1286,10 +1294,20 @@ def _marker_series(layers: list[Layer], inked, cw, xa, ya, I, bg, handles, clip)
         lab_, n_ = ndi.label(b, structure=np.ones((3, 3)))
         if n_:
             ar = ndi.sum(b, lab_, index=np.arange(1, n_ + 1))
+            all_thick.extend((2 * np.asarray(ndi.maximum(ndi.distance_transform_edt(b), lab_,
+                                                         index=np.arange(1, n_ + 1)))).tolist())
             ar = ar[ar >= 0.45 * np.median(ar)]
             all_areas.extend(ar.tolist())
     hint = float(np.median(all_areas)) if all_areas else None
+    # markers are the thickest blobs; dashes and line pieces are as thin as
+    # their line
+    min_thick = 0.55 * float(np.percentile(all_thick, 90)) if all_thick else 0.0
+    lw_fig = lw
     for L, mask in prepared:
+        # a layer's own lines set its stroke width (a thick dashed fit and a
+        # thin outline differ); a layer of markers alone takes the figure's
+        lw = max(own_lw.get(id(L), lw_fig), lw_fig)
+        r_open = int(np.ceil(lw / 2)) + 1
         # a line of another colour drawn over a marker cuts it in two: its
         # pixels, closed over by this layer, are the marker's own
         gap = ndi.binary_closing(mask, structure=_disk(int(np.ceil(lw)) + 1)) & ~mask & inked
@@ -1298,6 +1316,16 @@ def _marker_series(layers: list[Layer], inked, cw, xa, ya, I, bg, handles, clip)
         holes = _fill_small_holes(mask, (0.04 * cw) ** 2 + 30)
         F = mask | holes
         blobs = ndi.binary_opening(F, structure=_disk(r_open))
+        # dashes of a dashed fit line survive the opening when the line is
+        # thick; they are only as thick as the line, a marker (hollow ones
+        # filled) as thick as its size
+        lab_b, n_b = ndi.label(blobs, structure=np.ones((3, 3)))
+        if n_b:
+            thick = 2 * ndi.maximum(ndi.distance_transform_edt(blobs), lab_b, index=np.arange(1, n_b + 1))
+            thick = np.asarray(thick)
+            if np.percentile(thick, 90) < min_thick:
+                continue  # a layer of dashes (a dashed fit line), no markers
+            blobs &= np.isin(lab_b, 1 + np.flatnonzero((thick >= 1.6 * lw) & (thick >= THICK_F * min_thick)))
         if DEBUG is not None:
             DEBUG.append((L.color, F, blobs))
         if not blobs.any():
@@ -1309,8 +1337,17 @@ def _marker_series(layers: list[Layer], inked, cw, xa, ya, I, bg, handles, clip)
             continue
         C = np.array(centres)
         rm = float(np.sqrt(typical / np.pi))
-        if rm < 1.2 * lw or rm < 2:
+        if rm < 1.0 * lw or rm < 2:
             continue  # line pieces, not markers
+        if SPLIT_CROWDED:
+            C = _split_crowded(A, blobs, C, typical, rm)
+        # one marker split twice: centres closer than ~half a radius
+        merged = []
+        for c in C[np.argsort(C[:, 0], kind="stable")]:
+            if merged and any(np.hypot(*(c - m)) < 0.6 * rm for m in merged[-4:]):
+                continue
+            merged.append(c)
+        C = np.array(merged)
         protos = _legend_protos(E, bg, L, [(x0, y0 + ey, x1, y1 + ey) for x0, y0, x1, y1 in handles],
                                 r_open, rm, [Lq for Lq, _ in prepared])
         groups = [C]
@@ -1383,6 +1420,63 @@ def _marker_series(layers: list[Layer], inked, cw, xa, ya, I, bg, handles, clip)
     return keep
 
 
+def _split_crowded(A, blobs, C, typical, rm, thr=0.55):
+    """Markers in blobs of several overlapping markers (stacked replicates,
+    crowded first time points): peaks of the normalised correlation with a
+    template averaged from this layer's single, isolated markers. Lines are
+    gone (A is kept only inside the marker blobs), and hollow markers keep
+    their rings, so a stack of rings shows one peak per ring. Blobs of one
+    marker keep their centre."""
+    if len(C) < 3 or rm < 2:
+        return C
+    lab, n = ndi.label(blobs, structure=np.ones((3, 3)))
+    areas = ndi.sum(blobs, lab, index=np.arange(1, n + 1))
+    h, w = blobs.shape
+    ci = np.clip(C[:, 1].astype(int), 0, h - 1), np.clip(C[:, 0].astype(int), 0, w - 1)
+    owner = lab[ci]
+    k = np.where(owner > 0, areas[np.maximum(owner, 1) - 1] / max(typical, 1e-6), 0)
+    dc = np.hypot(C[:, None, 0] - C[None, :, 0], C[:, None, 1] - C[None, :, 1])
+    np.fill_diagonal(dc, np.inf)
+    single = (k > 0.7) & (k < 1.3) & (dc.min(1) > 3 * rm)
+    if single.sum() < 2 or not (k >= 1.3).any():
+        return C
+    Az = (A * ndi.binary_dilation(blobs, structure=np.ones((3, 3)), iterations=2)).astype(np.float32)
+    r = int(np.ceil(1.3 * rm))
+    pad = np.pad(Az, r + 1)
+    crops = []
+    for x, y in C[single]:
+        xi, yi = int(round(x)) + r + 1, int(round(y)) + r + 1
+        crops.append(pad[yi - r:yi + r + 1, xi - r:xi + r + 1])
+    T = np.mean(crops, axis=0).astype(np.float32)
+    if T.std() < 1e-3:
+        return C
+    R = cv2.matchTemplate(pad, T, cv2.TM_CCOEFF_NORMED)  # R[y, x]: template centred at (x + r + 1 - (r + 1), ...)
+    peaks = (R >= thr) & (R >= ndi.maximum_filter(R, size=max(3, int(0.9 * rm)) | 1))
+    py, px = np.nonzero(peaks)
+    # template centred on pixel (px + r, py + r) of pad = pixel (px - 1, py - 1) of Az
+    P = np.column_stack([px - 1 + 0.5, py - 1 + 0.5]).astype(float)
+    inside = (P[:, 0] >= 0) & (P[:, 0] < w) & (P[:, 1] >= 0) & (P[:, 1] < h)
+    P = P[inside]
+    pl = lab[P[:, 1].astype(int), P[:, 0].astype(int)]
+    out = [c for c, kk in zip(C, k) if kk < 1.3]
+    for b in np.unique(owner[k >= 1.3]):
+        Q = P[pl == b]
+        if len(Q) <= int((owner == b).sum()):  # no more markers than the cover split found
+            out.extend(C[(owner == b)])
+            continue
+        # greedy: strongest first, at least 0.9 rm apart
+        sc = R[(Q[:, 1] - 0.5 + 1).astype(int), (Q[:, 0] - 0.5 + 1).astype(int)]
+        kept = []
+        for i in np.argsort(-sc):
+            if all(np.hypot(*(Q[i] - Q[j])) >= 0.9 * rm for j in kept):
+                kept.append(i)
+        if len(kept) <= int((owner == b).sum()):
+            out.extend(C[(owner == b)])
+        else:
+            out.extend(Q[kept])
+    return np.array(out)
+
+
 def _unmix(Isub: np.ndarray, bg, c) -> np.ndarray:
     """Pixels explained as colour c over the background at alpha > 0.35."""
     v = c - bg
@@ -1427,6 +1521,8 @@ def _legend_protos(I, bg, L, handles, r_open, rm, layers):
     return out
 
 
+SPLIT_CROWDED = True
+THICK_F = 0.95  # blob thickness vs the figure's markers (r05a: 0.75 keeps dashes, 1.0 drops small markers)
 DEBUG = None  # set to a list to collect per-layer (colour, filled mask, blobs)
 LINK_INK = 0.3  # measured: fit-style chains 0.09-0.16, drawn links >= 0.40
 

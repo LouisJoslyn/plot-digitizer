@@ -457,3 +457,66 @@ pairs onto their neighbours and count them as misses (fig_00113 PK: 2/7 →
 5/7). Pairing now maximises the pairs within tolerance first. Benchmark data
 unchanged. Rescored v35 / pk_v45: markers right 64% synth, 74% PK
 (4,263/6,701 and 3,516/4,778); markers-only pass 26% / 4%, edits 14.6 / 21.0.
+
+## Real figures, markers-only path (2026-12-03, loop)
+
+Hand truth for the 11 real panels (`data/real_v1/truth/*.json`, not in
+git: marker centres per series in pixels, with a tolerance). **Test set
+(not tuned on): real_06 (r06) and real_08 (r08a, r08b)**; the rest is the
+training set. `python tools/real_score.py` digitizes every panel and prints,
+per panel: series found / true, markers found (any series), markers in the
+right series (series paired by Hungarian on matched counts), extra points.
+r05a/r05b are individual-animal plots (5 px hollow markers, 2-3 stacked per
+time); their truth is approximate.
+
+Why r01 and r03 differed: r03 is the same figure saved at 63% size
+(504 x 396 vs 800 x 630). Markers of 10 px lost their shape. Markers are now
+read with the figure scaled to a 1000 px side (the plot area found at the
+original size is scaled, not searched again).
+
+New markers-only extraction (`_marker_series`; full mode unchanged):
+- stroke width per layer from its traced lines (the figure's for layers of
+  markers alone); marker blobs by an opening wider than the line;
+- a line of another colour drawn over a marker (the fit line through red
+  squares) is closed over; darker ink hugging a coloured fill (black or
+  dark-shade outlines, r04 and r07) joins the fill; a marker two layers find
+  is kept by the more saturated one (the fill, not its outline);
+- the crop reaches past the spines (markers at t = 0 straddle the y axis);
+  there, and at tick positions, only neutral ink is blanked;
+- **legend symbols are shape prototypes**: legend rows come from the
+  left-aligned text column (also above the plot area, where r01's legend
+  sits), the symbol left of each row is matched against the colour layers,
+  and every marker joins the prototype it resembles most. This gave the
+  right series count on every training panel. Without a legend, shapes are
+  clustered (prototypes from markers clear of others), and two shape groups
+  that never share a time point are one series;
+- overlapping markers: the typical marker area is each blob's area scaled
+  by short / long side (stacks of replicates are tall); a layer with one or
+  two blobs uses the figure's marker size; blobs too thin for a marker
+  (dashes of a dashed fit) are dropped;
+- text height from the y tick labels (45-degree x labels made it 2.6x too
+  large, and curve labels such as "12 mg/kg" were read as markers).
+
+| panels | series right | markers found | in the right series | extra |
+|---|---|---|---|---|
+| train (8 panels, 422 markers), start | 1/4 of the 4 then annotated | 76% | 66% | 75 (4 panels) |
+| train, now | 7/8 | 77% | 67% | 37 |
+| test (3 panels, 108 markers), now | 2/3 | 80% | 64% | 6 |
+
+Per panel now (found / right series): r01 97% / 79%, r02a 100 / 100,
+r02b 88 / 88, r03 84 / 68, r04 88 / 88, r05a 52 / 44, r05b 73 / 55,
+r07 81 / 81; test r06 61 / 52, r08a 97 / 79, r08b 87 / 63.
+
+Still wrong: the crowded first time points (r01, r03, r08b: series mixed
+where 5-7 markers overlap within a few pixels), individual-animal stacks in
+r05 (markers barely thicker than the dashed fits), r06's orange circles
+hidden behind blue triangles.
+
+Full-mode benchmarks after these changes (shared code: crop, ticks, legend
+rows, outline absorption, text height): synth v37 56% pass / 22.5 edits
+(v35 55% / 23.8), PK pk_v47 27% / 61.7 (pk_v45 28% / 58.6).
+
+Tried and dropped: a smoothness prior when assigning markers to legend
+prototypes (each series' curve through its clear markers; no gain on the
+training panels); template-correlation peaks to split crowded blobs (fewer
+markers than the cover split on solid overlaps; no gain on hollow stacks).
