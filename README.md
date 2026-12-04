@@ -520,3 +520,22 @@ Tried and dropped: a smoothness prior when assigning markers to legend
 prototypes (each series' curve through its clear markers; no gain on the
 training panels); template-correlation peaks to split crowded blobs (fewer
 markers than the cover split on solid overlaps; no gain on hollow stacks).
+
+**Iteration 2 (2026-12-03).** `tools/real_score.py` gained `misgrouped()`
+(markers found but in another series). Most costly on r01/r03 after the
+crowd: open squares crossed by the fit line read as *filled* (hollowness
+0.47 against the 0.5 cut: the line filled their centre), so they joined the
+filled squares. Hollowness is now the share of the marker's centre not
+covered by thick ink (opening wider than the line): outlines and lines drop
+out, solid fills stay. Same measure for legend symbols.
+
+| | series right | found | right series | extra |
+|---|---|---|---|---|
+| train | 7/8 | 77% | 69% (r01 79 -> 87%, r03 68 -> 74%) | 37 |
+| test | 2/3 | 78% | 70% (was 64%; r08a 91%, r08b 77%) | 5 |
+
+Benchmarks unchanged (v38 56%, pk_v48 27%). Tried and dropped: matching
+each legend symbol inside crowded blobs (low correlation on solid
+overlaps; no gain); rejecting long sloped blobs as dashes (also removed
+chains of overlapping early markers); keeping faint near-white tints (r05a's
+pink layer is the red fit's dashes, not the squares).

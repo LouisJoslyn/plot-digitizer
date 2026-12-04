@@ -1348,6 +1348,9 @@ def _marker_series(layers: list[Layer], inked, cw, xa, ya, I, bg, handles, clip)
                 continue
             merged.append(c)
         C = np.array(merged)
+        # hollowness from thick ink: a hollow marker's outline and a line
+        # through it are thin and drop out of an opening, a solid fill stays
+        Hq = F & ~ndi.binary_opening(mask, structure=_disk(r_open))
         protos = _legend_protos(E, bg, L, [(x0, y0 + ey, x1, y1 + ey) for x0, y0, x1, y1 in handles],
                                 r_open, rm, [Lq for Lq, _ in prepared])
         groups = [C]
@@ -1358,7 +1361,7 @@ def _marker_series(layers: list[Layer], inked, cw, xa, ya, I, bg, handles, clip)
             Hp = np.zeros(E.shape[:2], bool)
             h_, w_ = F.shape
             Fp[ey:ey + h_, :w_] = F
-            Hp[ey:ey + h_, :w_] = holes
+            Hp[ey:ey + h_, :w_] = Hq
             Cp = []
             for (x0, y0, x1, y1), pm, ph, pc in protos:
                 Fp[y0:y1, x0:x1] |= pm
@@ -1369,7 +1372,7 @@ def _marker_series(layers: list[Layer], inked, cw, xa, ya, I, bg, handles, clip)
             lab = np.argmin(D, axis=1)
             groups = [C[lab == k] for k in range(len(protos)) if (lab == k).any()]
         elif not protos and len(C) >= 8:
-            D = _shape_dist(np.maximum(A, holes.astype(A.dtype)), holes, C, rm)
+            D = _shape_dist(np.maximum(A, holes.astype(A.dtype)), Hq, C, rm)
             # shape prototypes from markers standing clear of the others:
             # overlapping markers share distorted outlines and would cluster
             # among themselves
@@ -1407,6 +1410,8 @@ def _marker_series(layers: list[Layer], inked, cw, xa, ya, I, bg, handles, clip)
             if len(P) >= 2:
                 P = P[np.argsort(P[:, 0], kind="stable")]
                 out.append(RawSeries("scatter", True, c, P + [xa, ya]))
+    # very light grays are frames and grid remnants (r05a's faint pink
+    # squares fall here too: the layer holds the red fit's dashes, not them)
     out = [s for s in out if not (sat(s.color) < 0.08 and float(np.mean(s.color)) > 0.78)]
     # a short series beside a longer one of the same colour is a piece split
     # off it; a short series of its own colour is data (a low dose with few
@@ -1507,6 +1512,7 @@ def _legend_protos(I, bg, L, handles, r_open, rm, layers):
         h = _fill_small_holes(m, 4 * rm * rm + 30)
         F = m | h
         b = ndi.binary_opening(F, structure=_disk(r_open))
+        h = F & ~ndi.binary_opening(m, structure=_disk(r_open))  # hollowness as for the data markers
         lab, n = ndi.label(b, structure=np.ones((3, 3)))
         if n == 0:
             continue

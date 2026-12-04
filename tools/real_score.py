@@ -89,3 +89,21 @@ def missed(name):
     mt, mp = match(T, P, tol)
     print("missed:", [(names[i], tuple(T[i].round())) for i in np.flatnonzero(~mt)])
     print("extra:", [tuple(p.round()) for p in P[~mp]])
+
+
+def misgrouped(name):
+    """True markers found but put in a predicted series paired with another true series."""
+    truth = json.loads((TRUTH / f"{name}.json").read_text())
+    pred = digitize(ROOT / f"data/real_v1/panels/{name}.png", partial=True)
+    tol = truth.get("tol", 5.0)
+    TS = [np.asarray(s["pixels"], float) for s in truth["series"]]
+    PS = [np.asarray(s["pixels"], float).reshape(-1, 2) for s in pred["series"]]
+    G = np.array([[match(T, P, tol)[0].sum() for P in PS] for T in TS])
+    r, c = linear_sum_assignment(-G)
+    pair = dict(zip(c, r))
+    for j, P in enumerate(PS):
+        for p in P:
+            d = [np.min(np.hypot(*(T - p).T)) for T in TS]
+            i = int(np.argmin(d))
+            if d[i] <= tol and pair.get(j) != i:
+                print(f"  {tuple(p.round())} true {truth['series'][i]['name']!r} -> pred {j} (= {truth['series'][pair[j]]['name'] if j in pair else 'unpaired'!r})")
