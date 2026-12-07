@@ -198,7 +198,7 @@ def refine_clicks(img: np.ndarray, bg: np.ndarray, color: np.ndarray, diam: floa
         # edge) near the click; lines and error bars are too thin to move it
         mf = m | _fill_small_holes(m, 2 * diam * diam + 10)
         dt = ndi.distance_transform_edt(mf)
-        rr = max(1, int(round(0.4 * diam)))
+        rr = max(1, int(round(0.6 * diam)))
         for x, y in pts:
             xi, yi = int(x), int(y)
             y0, x0 = max(0, yi - rr), max(0, xi - rr)
@@ -215,7 +215,7 @@ def refine_clicks(img: np.ndarray, bg: np.ndarray, color: np.ndarray, diam: floa
         th, tw = T.shape
         pad = np.pad(m.astype(np.float32), ((th // 2, th - th // 2), (tw // 2, tw - tw // 2)))
         R = cv2.matchTemplate(pad, T, cv2.TM_CCOEFF_NORMED)[:h, :w]
-        rr = max(1, int(round(0.3 * diam)))
+        rr = max(1, int(round(0.5 * diam)))
         for x, y in pts:
             xi, yi = int(x), int(y)
             y0, x0 = max(0, yi - rr), max(0, xi - rr)
