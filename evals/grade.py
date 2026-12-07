@@ -74,7 +74,7 @@ def main(run_dir: str, truth_path: str) -> dict:
             if best is not None:
                 used.add(best[1])
                 hit[best[2]] = True
-                extra += best[3]
+                extra += 0 if g.get("extras_not_counted") else best[3]
             tot += n; found += hit.sum(); late_tot += late.sum(); late_found += (hit & late).sum()
             res["series"].append({"group": g.get("panel"), "name": ts["name"], "named": bool(cands),
                                   "truth": n, "found": int(hit.sum()), "late_found": f"{int((hit & late).sum())}/{int(late.sum())}"})

@@ -6,7 +6,10 @@ Accuracy comes from looking. For each panel:
    (`region=[x0, y0, x1, y1]`) of about 60-150 px, later times first.
 2. For each series, check every marker has exactly one ring of the right series number, at
    its centre. The key under the image maps numbers to series.
-3. Fix:
+3. Fix (keep `snap=True`, the default: it centres a point on its marker to a fraction of a
+   pixel, which reading by eye cannot. Use `snap=False` only for a marker fused with others
+   where the snap jumps to a neighbour (the reported shift is > half a marker); add those
+   points in a separate call so the clear ones still snap):
    - missing marker: `digitizer_add_points(panel, series, [[x, y]])` at its approximate
      centre (read off the grid); it snaps to the marker; a reported shift > 3 px means check;
    - wrong series: `digitizer_reassign_points`;

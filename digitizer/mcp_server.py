@@ -142,7 +142,8 @@ def digitizer_add_points(project_dir: str, panel: str, series: str, points: list
                          snap: bool = True) -> dict:
     """Add points to a series at approximate positions (panel pixels, read off a zoomed
     view). snap=True moves each to the marker's centre (filled: its deepest point; hollow:
-    the legend ring's best match) within about half a marker; the shift is reported."""
+    the legend ring's best match) within about half a marker; the shift is reported. Keep
+    snap=True; turn it off only for markers fused with others, in a separate call."""
     return _ws(project_dir).add_points(panel, series, points, snap)
 
 
