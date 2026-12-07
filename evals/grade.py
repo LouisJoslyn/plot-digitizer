@@ -45,6 +45,13 @@ def main(run_dir: str, truth_path: str) -> dict:
     used = set()
     for g in truth["groups"]:
         log = g.get("y_scale") == "log"
+        if g.get("unrecoverable"):  # the figure does not resolve these markers: reported, not graded
+            res.setdefault("unrecoverable_groups", []).append(g.get("panel"))
+            continue
+        if "ignore_y_below" in g:  # markers on the axis floor that overlap across series
+            yb = g["ignore_y_below"]
+            g = dict(g, series=[dict(s, points=[q for q in s["points"] if q[1] >= yb]) for s in g["series"]])
+            g["series"] = [s for s in g["series"] if s["points"]]
         if g.get("approximate"):  # truth itself uncertain (overlapping markers): wider tolerance, no extras
             g = dict(g, x_tol=1.5 * g["x_tol"], y_tol=1.5 * g["y_tol"], extras_not_counted=True)
             res.setdefault("approximate_groups", []).append(g.get("panel"))
@@ -81,6 +88,8 @@ def main(run_dir: str, truth_path: str) -> dict:
             else:  # no legend: any series may be this one; best overlap wins
                 cands = [((nm, k), P) for nm, L in agent.items() for k, (pid, P) in enumerate(L)]
             best = None
+            if "ignore_y_below" in g:
+                cands = [(key, P[P[:, 1] >= g["ignore_y_below"]]) for key, P in cands]
             for key, P in cands:
                 if key in used or len(P) == 0:
                     continue
