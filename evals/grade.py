@@ -1,0 +1,86 @@
+"""Grade an agent's digitization against truth, in data space.
+
+usage: grade.py <run_dir> <truth.json>
+
+truth.json: {"figure": ..., "groups": [{"panel": "B", "x_tol": 0.6, "y_scale": "log", "y_tol": 0.03,
+   "series": [{"name": "...", "points": [[x, y], ...], "unrecoverable": [[x, y], ...]}]}]}
+  x_tol: absolute, in x units; y_tol: in decades for a log axis, else absolute.
+Pass: late-half recall >= 0.95, overall recall >= 0.85, every truth series named as in the
+legend, extra points <= 10%.
+The agent's project.json (any panel names) is read from <run_dir>; series are matched by
+name (case, spaces and punctuation ignored). A truth point is found when the matched series
+has a point within tolerance (one-to-one). Prints one JSON line."""
+import json
+import re
+import sys
+from pathlib import Path
+
+import numpy as np
+from scipy.optimize import linear_sum_assignment
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from digitizer.workspace import Workspace  # noqa: E402
+
+
+def norm(s: str) -> str:
+    return re.sub(r"[^a-z0-9.]", "", s.lower())
+
+
+def main(run_dir: str, truth_path: str) -> dict:
+    truth = json.loads(Path(truth_path).read_text())
+    projs = sorted(Path(run_dir).rglob("project.json"))
+    agent = {}
+    for pj in projs:
+        ws = Workspace(pj.parent)
+        for pid in ws.state["panels"]:
+            for s in ws.values(pid):
+                agent.setdefault(norm(s["name"]), []).append((pid, np.asarray(s["points"], float).reshape(-1, 2)))
+    res = {"run": str(run_dir), "projects": len(projs), "series": []}
+    tot = found = late_tot = late_found = extra = 0
+    used = set()
+    for g in truth["groups"]:
+        log = g.get("y_scale") == "log"
+        for ts in g["series"]:
+            T = np.asarray(ts["points"], float).reshape(-1, 2)
+            if g.get("match_names", True):
+                cands = [((norm(ts["name"]), k), P) for k, (pid, P) in enumerate(agent.get(norm(ts["name"]), []))]
+            else:  # no legend: any series may be this one; best overlap wins
+                cands = [((nm, k), P) for nm, L in agent.items() for k, (pid, P) in enumerate(L)]
+            best = None
+            for key, P in cands:
+                if key in used or len(P) == 0:
+                    continue
+                dx = np.abs(T[:, None, 0] - P[None, :, 0]) / g["x_tol"]
+                if log:
+                    with np.errstate(divide="ignore", invalid="ignore"):
+                        dy = np.abs(np.log10(np.clip(T[:, None, 1], 1e-300, None)) - np.log10(np.clip(P[None, :, 1], 1e-300, None))) / g["y_tol"]
+                else:
+                    dy = np.abs(T[:, None, 1] - P[None, :, 1]) / g["y_tol"]
+                D = np.maximum(dx, dy)
+                r, c = linear_sum_assignment(np.where(D <= 1, D, 1e6))
+                ok = D[r, c] <= 1
+                score = ok.sum()
+                if best is None or score > best[0]:
+                    best = (score, key, r[ok], len(P))
+            n = len(T)
+            xs = T[:, 0]
+            late = xs >= np.median(xs)
+            hit = np.zeros(n, bool)
+            if best is not None:
+                used.add(best[1])
+                hit[best[2]] = True
+                extra += best[3] - best[0]
+            tot += n; found += hit.sum(); late_tot += late.sum(); late_found += (hit & late).sum()
+            res["series"].append({"group": g.get("panel"), "name": ts["name"], "named": bool(cands),
+                                  "truth": n, "found": int(hit.sum()), "late_found": f"{int((hit & late).sum())}/{int(late.sum())}"})
+    res.update(points=tot, found=int(found), recall=round(found / max(tot, 1), 3),
+               late_recall=round(late_found / max(late_tot, 1), 3), extra_points=int(extra),
+               named=sum(s["named"] for s in res["series"]), n_series=len(res["series"]))
+    # later time points matter most (elimination); early crowded ones are often ambiguous
+    res["pass"] = bool(res["late_recall"] >= 0.95 and res["recall"] >= 0.85 and res["named"] == res["n_series"]
+                       and extra <= max(3, 0.10 * tot))
+    return res
+
+
+if __name__ == "__main__":
+    print(json.dumps(main(sys.argv[1], sys.argv[2])))

@@ -1,0 +1,7 @@
+{
+  "name": "plot-digitizer",
+  "version": "0.1.0",
+  "description": "Digitize observed data points from plot images (PK profiles and other scatter plots): Agent Skill + MCP server. The agent reads the figure's structure; the tools do pixel-exact localisation.",
+  "license": "MIT",
+  "keywords": ["digitizer", "WebPlotDigitizer", "pharmacokinetics", "figure data extraction"]
+}
