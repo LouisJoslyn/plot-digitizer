@@ -9,9 +9,11 @@ for c in cases:
     g = out / f"{c}_{model}.grade.json"
     if not g.exists():
         print(f"{c:18s} (no grade)"); continue
+    jl = out / f"{c}_{model}.jsonl"
+    if jl.exists() and "hit your" in jl.read_text()[-3000:]:
+        print(f"{c:18s} (hit usage limit: not a result)"); continue
     r = json.loads(g.read_text().strip().splitlines()[-1])
     cost = turns = ""
-    jl = out / f"{c}_{model}.jsonl"
     if jl.exists():
         for line in jl.read_text().splitlines():
             e = json.loads(line)
