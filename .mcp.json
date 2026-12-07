@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "plot-digitizer": {
+      "command": ".venv/bin/python",
+      "args": ["-m", "digitizer.mcp_server"]
+    }
+  }
+}

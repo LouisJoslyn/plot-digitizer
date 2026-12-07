@@ -8,6 +8,10 @@ dependencies = ["numpy", "scipy", "matplotlib", "pillow", "opencv-python-headles
 [project.optional-dependencies]
 dev = ["pytest", "httpx"]
 editor = ["fastapi", "uvicorn[standard]", "python-multipart", "pypdfium2"]
+mcp = ["mcp>=1.2"]
+
+[project.scripts]
+plot-digitizer-mcp = "digitizer.mcp_server:main"
 
 [tool.setuptools]
 packages = ["digitizer", "bench", "editor"]
