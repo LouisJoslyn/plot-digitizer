@@ -7,7 +7,9 @@ truth.json: {"figure": ..., "groups": [{"panel": "B", "x_tol": 0.6, "y_scale": "
   x_tol: absolute, in x units; y_tol: in decades for a log axis, else absolute.
 Pass: late-half recall >= 0.95, overall recall >= 0.85, every truth series named as in the
 legend, unmatched agent points in the later half <= max(3, 10%). Tolerances are at least
-3 figure pixels (careful manual digitizing precision).
+3 figure pixels (careful manual digitizing precision). Groups marked "approximate" (truth
+uncertain: overlapping or fused markers) get 1.5x tolerance and no extras count; the result
+lists them.
 The agent's project.json (any panel names) is read from <run_dir>; series are matched by
 name (case, spaces and punctuation ignored). A truth point is found when the matched series
 has a point within tolerance (one-to-one). Prints one JSON line."""
@@ -31,20 +33,51 @@ def main(run_dir: str, truth_path: str) -> dict:
     truth = json.loads(Path(truth_path).read_text())
     projs = sorted(Path(run_dir).rglob("project.json"))
     agent = {}
+    links = {}
     for pj in projs:
         ws = Workspace(pj.parent)
         for pid in ws.state["panels"]:
             for s in ws.values(pid):
                 agent.setdefault(norm(s["name"]), []).append((pid, np.asarray(s["points"], float).reshape(-1, 2)))
+            links[pid] = set(ws.state["panels"][pid].get("linked", [])) | {pid}
     res = {"run": str(run_dir), "projects": len(projs), "series": []}
     tot = found = late_tot = late_found = extra = 0
     used = set()
     for g in truth["groups"]:
         log = g.get("y_scale") == "log"
+        if g.get("approximate"):  # truth itself uncertain (overlapping markers): wider tolerance, no extras
+            g = dict(g, x_tol=1.5 * g["x_tol"], y_tol=1.5 * g["y_tol"], extras_not_counted=True)
+            res.setdefault("approximate_groups", []).append(g.get("panel"))
         for ts in g["series"]:
             T = np.asarray(ts["points"], float).reshape(-1, 2)
             if g.get("match_names", True):
-                cands = [((norm(ts["name"]), k), P) for k, (pid, P) in enumerate(agent.get(norm(ts["name"]), []))]
+                # legend title: equal, or one contains the other ("Gottlieb et al 2002" vs
+                # "Gottlieb et al 2002 (16)" with the reference number of the legend text)
+                tn = norm(ts["name"])
+                cands = [((nm, k), P) for nm, L in agent.items() if nm == tn or (min(len(nm), len(tn)) >= 3 and (nm in tn or tn in nm))
+                         for k, (pid, P) in enumerate(L)]
+                # linked panels (linear and log views of the same data) may hold one
+                # series split between them: their union is also a candidate
+                # only panels the agent linked show the same data
+                groups_l = []
+                for nm, L in agent.items():
+                    if not (nm == tn or (min(len(nm), len(tn)) >= 3 and (nm in tn or tn in nm))):
+                        continue
+                    for pid, P in L:
+                        for G in groups_l:
+                            if pid in links.get(G[0][0], {G[0][0]}):
+                                G.append((pid, P)); break
+                        else:
+                            groups_l.append([(pid, P)])
+                same = max(groups_l, key=len) if groups_l else []
+                same = [P for pid, P in same]
+                if len(same) > 1:
+                    U = np.vstack(same)
+                    keep = []
+                    for q in U[np.argsort(U[:, 0])]:
+                        if not any(abs(q[0] - k[0]) <= 0.5 * g["x_tol"] and abs(q[1] - k[1]) <= 1e-6 + 0.02 * abs(k[1]) for k in keep):
+                            keep.append(q)
+                    cands.append(((tn, "union"), np.array(keep)))
             else:  # no legend: any series may be this one; best overlap wins
                 cands = [((nm, k), P) for nm, L in agent.items() for k, (pid, P) in enumerate(L)]
             best = None

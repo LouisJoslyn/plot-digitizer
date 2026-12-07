@@ -574,3 +574,32 @@ reader (a person or a vision model); **localisation** is done in pixels; then
 
 Status: new figures 1 (4 panels), 2, 6, 3A digitized and reviewed; 3B, 4, 5,
 7, 8 (partly run), 9-14 and the 8 earlier figures not yet done.
+
+## MCP server + skill: agent-driven digitization (2026-12-07)
+
+The automatic pipeline kept failing on structure (how many series, which symbol is which,
+panels, unreadable tick labels), which an agent that can see reads easily. So the tool is
+now also an MCP server (`digitizer/mcp_server.py`, `digitizer_*` tools over
+`digitizer/workspace.py`) with a skill (`skills/plot-digitizer/`). The agent supplies
+structure (panels, axis anchors, legend titles and symbol positions); the tools do pixel
+work (legend-constrained extraction, time-column snapping, snapping clicks to marker
+centres) and draw views for the agent to check. Plugin manifest in `.claude-plugin/`.
+
+**Evals** (`evals/`): a fresh headless Claude Code session gets a figure and a user-style
+request, digitizes it with the plugin, and is graded against truth in data space
+(`grade.py`): series matched by legend title, points within max(3 figure px, set tolerance);
+pass = late-half recall >= 0.95, overall >= 0.85, all series named, few late extras.
+Cases and truth are not in git (journal figures). Truth: the 8 earlier figures (hand truth,
+re-centred on marker box centres) and the 14 new ones (reviewed digitizations).
+
+Lessons that changed the code or the skill: snapping to a triangle's deepest point reads
+low (box centre is the data point; offset measured on the legend symbol); a marker must
+belong to one time column; axis anchors snap to detected ticks; keep snapping on except for
+fused markers; linked linear/log panels pair readings by nearest time. Several "agent
+failures" were errors in my truth (auto-read axes, hand clicks 2-4 px off), checked marker
+by marker against the image.
+
+Sonnet, one run per case (2026-12-07): **20 / 22 pass**. Not passing: new04 (late 0.86: a
+marker hidden behind another, rings on oscillating curves), new07 (late 0.93: a 267 px
+population plot of ~150 fused dots). Cost $0.31-1.07 per figure. Groups whose truth is
+itself uncertain are marked `approximate` (1.5x tolerance, no extras count).
