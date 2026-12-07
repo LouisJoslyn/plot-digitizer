@@ -27,4 +27,4 @@ cd "$d" && "$CLAUDE_BIN" -p "$prompt" --model "$m" --plugin-dir "$REPO" --strict
   --setting-sources project --permission-mode acceptEdits \
   --allowedTools "Read Write Skill mcp__plot-digitizer" \
   --output-format stream-json --verbose > "$OUT/$name.jsonl" 2> "$OUT/$name.err" || true
-"$REPO/.venv/bin/python" "$REPO/evals/grade.py" "$d" "$REPO/evals/cases/$case_id/truth.json" | tee "$OUT/$name.grade.json"
+[ -f "$REPO/evals/cases/$case_id/truth.json" ] && "$REPO/.venv/bin/python" "$REPO/evals/grade.py" "$d" "$REPO/evals/cases/$case_id/truth.json" | tee "$OUT/$name.grade.json" || echo "no truth for $case_id"
