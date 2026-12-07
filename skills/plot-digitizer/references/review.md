@@ -20,3 +20,14 @@ Accuracy comes from looking. For each panel:
 
 Early, crowded time points (several series overlapping within a few pixels, or one series'
 markers fused into one blob): do your best, then `digitizer_note` that they are approximate.
+
+## Before exporting
+
+- **No duplicates or strays.** `digitizer_table`: two points of one series at (nearly) the same
+  x and y are one marker counted twice; delete one. A point at a time where the series has no
+  marker in the view (an error-bar cap, a line junction, legend or label text) is a stray:
+  delete it. Extra points cost as much as missed ones.
+- **One point per marker per time** (unless replicates): a series with more points than
+  markers you can see in the view is wrong.
+- Overlay rings are drawn at the stored positions: a ring off its marker means the point is
+  off; move it (`digitizer_move_point`) or delete and re-add.

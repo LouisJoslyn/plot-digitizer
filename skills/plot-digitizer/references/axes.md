@@ -17,3 +17,7 @@ y=[pa, va, pb, vb, "log"])`:
 
 Check: after extraction, `digitizer_replot` puts the values back on the axis scale; a
 known point (a marker exactly on a gridline) should read as that value.
+
+Anchors you give within 4 px of a detected tick mark snap to it (the result says so). Use the
+tick marks at the ends of the axis; never anchor on a label's text. If the automatic
+calibration's decades are unevenly spaced or a label was misread, set the axes yourself.

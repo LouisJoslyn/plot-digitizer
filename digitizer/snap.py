@@ -56,6 +56,35 @@ def _ring_template(patch: np.ndarray, color: np.ndarray, bg: np.ndarray, tol: fl
     return m[ys.min():ys.max() + 1, xs.min():xs.max() + 1].astype(np.float32)
 
 
+def symbol_offset(patch: np.ndarray | None, color: np.ndarray, bg: np.ndarray, tol: float = 0.15) -> tuple[float, float]:
+    """(dx, dy) from a filled symbol's deepest point to its bounding-box
+    centre, measured on the legend symbol. Plotting software puts the data
+    point at the box centre; a triangle's deepest point (its incentre) sits
+    a sixth of its height towards the base. Zero for circles and squares."""
+    if patch is None:
+        return 0.0, 0.0
+    v = color - bg
+    a = np.clip(((patch - bg) @ v) / max(float(v @ v), 1e-9), 0, 1.3)
+    m = (np.abs(patch - color).max(axis=2) <= max(tol, 0.12)) | (
+        (np.abs(patch - (bg + a[..., None] * v)).max(axis=-1) < 0.12) & (a > 0.5))
+    m = ndi.binary_fill_holes(m)
+    lab, n = ndi.label(ndi.binary_opening(m, structure=np.ones((2, 2))))
+    if n == 0:
+        return 0.0, 0.0
+    k = 1 + int(np.argmax(ndi.sum(m, lab, range(1, n + 1))))
+    blob = lab == k
+    # strip a legend line through the symbol: rows/columns much thinner than the symbol
+    dt = ndi.distance_transform_edt(blob)
+    core = ndi.binary_dilation(dt >= 0.5 * dt.max(), iterations=int(np.ceil(0.5 * dt.max())) + 1) & blob
+    ys, xs = np.nonzero(core)
+    if len(xs) < 4:
+        return 0.0, 0.0
+    cy, cx = 0.5 * (ys.min() + ys.max()), 0.5 * (xs.min() + xs.max())
+    py, px = np.nonzero(dt >= dt.max() - 0.5)
+    dy, dx = cy - py.mean(), cx - px.mean()
+    return (float(dx), float(dy)) if np.hypot(dx, dy) < 0.4 * (ys.max() - ys.min() + 1) else (0.0, 0.0)
+
+
 RING_THR = 0.33  # normalised correlation of a hollow marker with its legend symbol
 
 
@@ -133,6 +162,8 @@ def snap_columns(img: np.ndarray, bg: np.ndarray, colors: list, diam: float, xs:
         P = np.array(ndi.center_of_mass(pk, lab, range(1, n + 1))) if n else np.zeros((0, 2))
         P = P[:, ::-1] + 0.5 if n else P  # (x, y), continuous coordinates
         D = np.array([dt[int(y), int(x)] for x, y in P]) if n else np.zeros(0)
+        if T is None and patches is not None and n:
+            P = P + np.array(symbol_offset(patches[k], c, bg, tol))  # deepest point -> box centre
         if replicates:
             pts = []
             for g in groups:
@@ -204,6 +235,7 @@ def refine_clicks(img: np.ndarray, bg: np.ndarray, color: np.ndarray, diam: floa
         mf = m | _fill_small_holes(m, 2 * diam * diam + 10)
         dt = ndi.distance_transform_edt(mf)
         rr = max(1, int(round(0.6 * diam)))
+        ox, oy = symbol_offset(patch, color, bg, tol)
         for x, y in pts:
             xi, yi = int(x), int(y)
             y0, x0 = max(0, yi - rr), max(0, xi - rr)
@@ -212,7 +244,7 @@ def refine_clicks(img: np.ndarray, bg: np.ndarray, color: np.ndarray, diam: floa
                 out.append((float(x), float(y)))
                 continue
             yy, xx = np.nonzero(win >= win.max() - 0.5)
-            out.append((float(xx.mean() + x0 + 0.5), float(yy.mean() + y0 + 0.5)))
+            out.append((float(xx.mean() + x0 + 0.5 + ox), float(yy.mean() + y0 + 0.5 + oy)))
         return out
     if T is not None and T.std() > 1e-3:
         # hollow symbols: the ring's correlation peak near the click (each
