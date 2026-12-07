@@ -126,6 +126,14 @@ class Workspace:
         self.save(f"add_panel {pid}")
         return {"panel": pid, "crop": crop, "size": [crop[2] - crop[0], crop[3] - crop[1]]}
 
+    def delete_panel(self, pid: str) -> dict:
+        self.panel(pid)
+        del self.state["panels"][pid]
+        for p in self.state["panels"].values():
+            p["linked"] = [q for q in p.get("linked", []) if q != pid]
+        self.save(f"delete_panel {pid}")
+        return {"deleted": pid, "panels": list(self.state["panels"])}
+
     def link(self, a: str, b: str, save: bool = True) -> None:
         for x, y in ((a, b), (b, a)):
             L = self.panel(x).setdefault("linked", [])
@@ -474,8 +482,8 @@ class Workspace:
         for pid, p in self.state["panels"].items():
             if "x" not in p.get("axes", {}) or "y" not in p.get("axes", {}):
                 issues.append(f"{pid}: axes not set")
-            if not p["series"]:
-                issues.append(f"{pid}: no series defined")
+            if not p["series"] or not any(s["points"] for s in p["series"]):
+                issues.append(f"{pid}: no data (delete the panel with digitizer_delete_panel if it is unused)")
             for s in p["series"]:
                 if not s["points"]:
                     issues.append(f"{pid}/{s['name']}: no points")
@@ -511,16 +519,28 @@ class Workspace:
             if c["scale"] == "log":
                 return abs(v) * np.log(10) * abs(np.log10(c["v1"] / c["v0"]) / (c["p1"] - c["p0"]))
             return abs((c["v1"] - c["v0"]) / (c["p1"] - c["p0"]))
-        comb = {}
+        # pair readings of one observation across the panels: same series,
+        # times within a marker's width (the panels' x axes differ slightly)
+        xs = []
+        for pid, p in ((a, A), (b, B)):
+            c = p["axes"]["x"]
+            xs.append(abs((c["v1"] - c["v0"]) / (c["p1"] - c["p0"])) * 6)  # ~6 px in x units
+        ttol = max(xs)
+        comb = {}  # (name, i) -> ((t, v), err)
         for pid, p in ((a, A), (b, B)):
             for s in self.values(pid):
                 for (t, v) in s["points"]:
                     if not np.isfinite(v) or v <= 0 or v < 3 * err(p, v):
                         continue
-                    k = (s["name"], round(t, 3))
                     e = err(p, v)
-                    if k not in comb or e < comb[k][1]:
-                        comb[k] = ((t, v), e)
+                    near = [k for k, (q, _) in comb.items() if k[0] == s["name"] and abs(q[0] - t) <= ttol
+                            and abs(np.log10(max(q[1], 1e-30) / v)) < 0.15]
+                    if near:
+                        k = min(near, key=lambda k: abs(comb[k][0][0] - t))
+                        if e < comb[k][1]:
+                            comb[k] = ((t, v), e)
+                    else:
+                        comb[(s["name"], len(comb))] = ((t, v), e)
         for pid, p in ((a, A), (b, B)):
             cx, cy = AxisCal.from_dict(p["axes"]["x"]), AxisCal.from_dict(p["axes"]["y"])
             for s in p["series"]:

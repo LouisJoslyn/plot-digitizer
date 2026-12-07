@@ -82,6 +82,12 @@ def digitizer_add_panel(project_dir: str, panel: str, crop: list[float] | None =
 
 
 @mcp.tool()
+def digitizer_delete_panel(project_dir: str, panel: str) -> dict:
+    """Remove a panel (and its series) from the project."""
+    return _ws(project_dir).delete_panel(panel)
+
+
+@mcp.tool()
 def digitizer_axis_suggestions(project_dir: str, panel: str) -> dict:
     """What the automatic reader finds in a panel: plot area, tick mark positions (panel
     pixels), tick labels it read, and a calibration if the labels were readable. Check it
