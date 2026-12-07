@@ -140,13 +140,33 @@ class Workspace:
         return {"panel": pid, "area": self.panel(pid)["area"]}
 
     def set_axes(self, pid: str, x=None, y=None) -> dict:
-        """x / y: [pixel_a, value_a, pixel_b, value_b, "linear"|"log"] in panel pixels."""
+        """x / y: [pixel_a, value_a, pixel_b, value_b, "linear"|"log"(, "exact")] in panel
+        pixels. Each pixel anchor within 4 px of a detected tick mark snaps to it (reported);
+        a sixth item "exact" keeps the pixels as given."""
         p = self.panel(pid)
         warn = []
+        ticks = {}
+        try:  # tick marks the reader found: anchors read off a view snap to them
+            from .axes import find_plot_area
+            area = find_plot_area(load_rgb(self.panel_png(pid)))
+            if area is not None:
+                ticks = {"x": [t.pos for t in area.xticks], "y": [t.pos for t in area.yticks]}
+        except Exception:
+            pass
+        snapped = {}
         for name, a in (("x", x), ("y", y)):
             if a is None:
                 continue
             p0, v0, p1, v1 = map(float, a[:4])
+            T = np.asarray(ticks.get(name, []), float)
+            if len(T) and not (len(a) > 5 and a[5] == "exact"):
+                q = []
+                for pp in (p0, p1):
+                    d = np.abs(T - pp)
+                    q.append(float(T[d.argmin()]) if d.min() <= 4 else pp)
+                if (q[0], q[1]) != (p0, p1):
+                    snapped[name] = {"given": [p0, p1], "snapped_to_tick": [round(q[0], 2), round(q[1], 2)]}
+                p0, p1 = q
             sc = a[4] if len(a) > 4 else "linear"
             if sc == "log" and (v0 <= 0 or v1 <= 0):
                 raise ValueError(f"{name}: log axis values must be > 0")
@@ -156,7 +176,7 @@ class Workspace:
             if name == "y" and p0 < p1 and v0 < v1:
                 warn.append("y: higher value at a lower pixel row is usual (image rows grow downwards); check the anchors")
         self.save(f"set_axes {pid}")
-        return {"panel": pid, "axes": p["axes"], "warnings": warn}
+        return {"panel": pid, "axes": p["axes"], "snapped": snapped, "warnings": warn}
 
     def _hint(self, s: dict, pid: str) -> dict:
         """Colour and symbol patch of a series, from its legend symbol (or its colour)."""

@@ -147,16 +147,21 @@ def snap_columns(img: np.ndarray, bg: np.ndarray, colors: list, diam: float, xs:
             continue
         ys = np.full(len(xs), np.nan)
         prev = None
+        taken = np.zeros(len(P), bool)  # a marker belongs to one time column
         for g in groups[::-1]:
             gx = xs[g]
-            near = np.flatnonzero((P[:, 0] >= gx.min() - reach) & (P[:, 0] <= gx.max() + reach)) if len(P) else []
+            near = np.flatnonzero((P[:, 0] >= gx.min() - reach) & (P[:, 0] <= gx.max() + reach) & ~taken) if len(P) else []
             if len(near) == 0:
                 continue
-            cand = P[near]
             if prev is not None:
-                cand = cand[np.argsort(np.abs(cand[:, 1] - prev))][:len(g)]
+                pick = near[np.argsort(np.abs(P[near, 1] - prev))][:len(g)]
             else:
-                cand = cand[np.argsort(-D[near])][:len(g)]
+                pick = near[np.argsort(-D[near])][:len(g)]
+            # nearest column wins a marker standing between two
+            pick = [j for j in pick if all(abs(P[j, 0] - gx).min() <= abs(P[j, 0] - xs[q]) + 1e-9
+                                           for gg in groups if gg is not g for q in gg)] or list(pick[:1])
+            taken[pick] = True
+            cand = P[pick]
             cand = cand[np.argsort(cand[:, 1])]
             tg = np.array(g)[np.argsort(xs[g])]  # earliest first
             declining = prev is None or prev >= cand[:, 1].mean()
