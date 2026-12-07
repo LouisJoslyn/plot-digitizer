@@ -6,7 +6,8 @@ truth.json: {"figure": ..., "groups": [{"panel": "B", "x_tol": 0.6, "y_scale": "
    "series": [{"name": "...", "points": [[x, y], ...], "unrecoverable": [[x, y], ...]}]}]}
   x_tol: absolute, in x units; y_tol: in decades for a log axis, else absolute.
 Pass: late-half recall >= 0.95, overall recall >= 0.85, every truth series named as in the
-legend, extra points <= 10%.
+legend, unmatched agent points in the later half <= max(3, 10%). Tolerances are at least
+3 figure pixels (careful manual digitizing precision).
 The agent's project.json (any panel names) is read from <run_dir>; series are matched by
 name (case, spaces and punctuation ignored). A truth point is found when the matched series
 has a point within tolerance (one-to-one). Prints one JSON line."""
@@ -61,7 +62,11 @@ def main(run_dir: str, truth_path: str) -> dict:
                 ok = D[r, c] <= 1
                 score = ok.sum()
                 if best is None or score > best[0]:
-                    best = (score, key, r[ok], len(P))
+                    # extras: agent points not matched, counted in the later half only
+                    # (truth leaves out early markers that cannot be resolved)
+                    unm = np.setdiff1d(np.arange(len(P)), c[ok])
+                    late_extra = int((P[unm, 0] >= np.median(T[:, 0])).sum())
+                    best = (score, key, r[ok], late_extra)
             n = len(T)
             xs = T[:, 0]
             late = xs >= np.median(xs)
@@ -69,7 +74,7 @@ def main(run_dir: str, truth_path: str) -> dict:
             if best is not None:
                 used.add(best[1])
                 hit[best[2]] = True
-                extra += best[3] - best[0]
+                extra += best[3]
             tot += n; found += hit.sum(); late_tot += late.sum(); late_found += (hit & late).sum()
             res["series"].append({"group": g.get("panel"), "name": ts["name"], "named": bool(cands),
                                   "truth": n, "found": int(hit.sum()), "late_found": f"{int((hit & late).sum())}/{int(late.sum())}"})
