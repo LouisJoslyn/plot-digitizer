@@ -5,7 +5,7 @@
    "panel": "B",
    "x_tol": 1.92,
    "y_scale": "log",
-   "y_tol": 0.04,
+   "y_tol": 0.0446,
    "series": [
     {
      "name": "3 mg/kg",

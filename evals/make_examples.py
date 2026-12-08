@@ -50,7 +50,7 @@ def axes(ax, log=True):
     ax.set_ylabel("Concentration (µg/mL)")
     if log:
         ax.set_yscale("log")
-        ax.set_ylim(0.1, 1000)
+        ax.set_ylim(0.01, 1000)
         ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:g}"))
 
 
