@@ -229,7 +229,8 @@ def digitizer_export(project_dir: str, fmt: str = "csv", path: str = "") -> dict
 @mcp.tool()
 def digitizer_to_editor(project_dir: str, panel: str, editor_root: str = "") -> dict:
     """Put a panel into the browser editor (dashboard) as a project, for a person to review."""
-    root = editor_root or str(Path(__file__).resolve().parent.parent / "projects")
+    from .paths import projects_dir
+    root = editor_root or str(projects_dir())
     eid = _ws(project_dir).to_editor(panel, root)
     return {"editor_project": eid, "url": f"http://127.0.0.1:8770/#p={eid}"}
 

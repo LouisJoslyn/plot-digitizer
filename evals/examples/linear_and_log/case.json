@@ -1,0 +1,4 @@
+{
+ "figure": "evals/examples/linear_and_log/figure.png",
+ "request": "Here is a figure: {FIG}. Please digitize the observed data (the markers, not the model lines) in every panel that has them, for every dose group, so I can calibrate my model. Give me a CSV with panel, group, x and y."
+}

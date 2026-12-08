@@ -58,8 +58,8 @@ def main(run_dir: str, truth_path: str) -> dict:
         for ts in g["series"]:
             T = np.asarray(ts["points"], float).reshape(-1, 2)
             if g.get("match_names", True):
-                # legend title: equal, or one contains the other ("Gottlieb et al 2002" vs
-                # "Gottlieb et al 2002 (16)" with the reference number of the legend text)
+                # legend title: equal, or one contains the other (an author-year entry with
+                # or without the reference number the legend prints after it)
                 tn = norm(ts["name"])
                 cands = [((nm, k), P) for nm, L in agent.items() if nm == tn or (min(len(nm), len(tn)) >= 3 and (nm in tn or tn in nm))
                          for k, (pid, P) in enumerate(L)]

@@ -12,6 +12,13 @@ tools do the pixel work**: finding markers of the series you defined, reading th
 sampling times, snapping approximate positions to marker centres, and drawing what is there
 so you can check it.
 
+## Setup
+
+```bash
+pip install "plot-digitizer[editor] @ git+https://github.com/LouisJoslyn/plot-digitizer.git"
+```
+Python 3.11 or 3.12. This puts `plot-digitizer-mcp` on the PATH.
+
 Tools come from the `plot-digitizer` MCP server (`digitizer_*`). Read
 `digitizer_guide("workflow")` (or references/workflow.md) before starting.
 

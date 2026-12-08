@@ -21,6 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel
 
+from digitizer.paths import projects_dir
 from digitizer.pipeline import digitize
 
 from .project import Store, refresh, to_csv
@@ -38,7 +39,7 @@ class DigitizeReq(BaseModel):
 
 
 def create_app(root: str | Path | None = None) -> FastAPI:
-    store = Store(root or os.environ.get("PLOTDIG_PROJECTS", Path(__file__).resolve().parent.parent / "projects"))
+    store = Store(root or projects_dir())
     app = FastAPI(title="plot-digitizer editor")
 
     def _dir(pid):

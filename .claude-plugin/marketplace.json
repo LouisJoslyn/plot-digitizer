@@ -1,0 +1,11 @@
+{
+  "name": "plot-digitizer",
+  "owner": { "name": "Louis R. Joslyn" },
+  "plugins": [
+    {
+      "name": "plot-digitizer",
+      "source": "./",
+      "description": "Digitize data points from plot images: Agent Skill + MCP server."
+    }
+  ]
+}

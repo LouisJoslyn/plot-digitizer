@@ -3,5 +3,15 @@
   "version": "0.1.0",
   "description": "Digitize observed data points from plot images (PK profiles and other scatter plots): Agent Skill + MCP server. The agent reads the figure's structure; the tools do pixel-exact localisation.",
   "license": "MIT",
-  "keywords": ["digitizer", "WebPlotDigitizer", "pharmacokinetics", "figure data extraction"]
+  "keywords": [
+    "digitizer",
+    "WebPlotDigitizer",
+    "pharmacokinetics",
+    "figure data extraction"
+  ],
+  "author": {
+    "name": "Louis R. Joslyn"
+  },
+  "homepage": "https://github.com/LouisJoslyn/plot-digitizer",
+  "repository": "https://github.com/LouisJoslyn/plot-digitizer"
 }

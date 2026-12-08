@@ -1,20 +1,53 @@
+[build-system]
+requires = ["hatchling>=1.21"]
+build-backend = "hatchling.build"
+
 [project]
 name = "plot-digitizer"
-version = "0.0.1"
-description = "Automated plot digitizer with an interactive correction editor"
-requires-python = ">=3.11"
-dependencies = ["numpy", "scipy", "matplotlib", "pillow", "opencv-python-headless", "rapidocr-onnxruntime"]
+version = "0.1.0"
+description = "Digitize data points from plot images with an LLM agent (MCP server + skill), a browser editor, or Python."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+# rapidocr-onnxruntime has no wheels for Python 3.13
+requires-python = ">=3.11,<3.13"
+authors = [{ name = "Louis R. Joslyn" }]
+keywords = ["plot digitizer", "data extraction", "pharmacokinetics", "MCP", "LLM", "agent skill"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Science/Research",
+  "Topic :: Scientific/Engineering :: Visualization",
+]
+dependencies = [
+  "numpy",
+  "scipy",
+  "matplotlib",
+  "pillow",
+  "opencv-python-headless",
+  "rapidocr-onnxruntime",
+  "mcp>=1.2",
+]
 
 [project.optional-dependencies]
-dev = ["pytest", "httpx"]
 editor = ["fastapi", "uvicorn[standard]", "python-multipart", "pypdfium2"]
-mcp = ["mcp>=1.2"]
+dev = ["pytest", "httpx", "fastapi", "uvicorn[standard]", "python-multipart", "pypdfium2"]
 
 [project.scripts]
 plot-digitizer-mcp = "digitizer.mcp_server:main"
 
-[tool.setuptools]
-packages = ["digitizer", "bench", "editor"]
+[project.urls]
+Repository = "https://github.com/LouisJoslyn/plot-digitizer"
+Issues = "https://github.com/LouisJoslyn/plot-digitizer/issues"
+
+[tool.hatch.build.targets.sdist]
+exclude = ["/data", "/preds", "/reports", "/projects", "/evals/runs*", "/evals/cases", "/.claude"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["digitizer", "editor"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"skills/plot-digitizer/references" = "digitizer/guides"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]

@@ -29,9 +29,10 @@ import numpy as np
 from .axes import PlotArea, Tick
 from .calibration import AxisCal
 from .image import ink
+from .paths import models_dir
 
 _ENGINE = None
-MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
+MODELS_DIR = models_dir()
 
 
 def engine():

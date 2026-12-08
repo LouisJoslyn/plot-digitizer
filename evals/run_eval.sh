@@ -3,19 +3,20 @@
 # must digitize it with the plot-digitizer plugin (skill + MCP server). Graded against truth.
 #
 #   evals/run_eval.sh <case> <model> [out_dir]
-#     case:  a folder in evals/cases with case.json (figure, request) and truth.json
+#     case:  a folder in $CASES (default evals/examples) with case.json (figure, request) and truth.json
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 case_id=$1; m=$2; OUT=${3:-$REPO/evals/runs}
+CASES=${CASES:-$REPO/evals/examples}
 name=${case_id}_${m}; d=$OUT/$name
 CLAUDE_BIN=${CLAUDE_BIN:-$(command -v claude)}
 mkdir -p "$OUT"; rm -rf "$d"; mkdir -p "$d"
-fig=$(python3 -c "import json;print(json.load(open('$REPO/evals/cases/$case_id/case.json'))['figure'])")
+fig=$(python3 -c "import json;print(json.load(open('$CASES/$case_id/case.json'))['figure'])")
 cp "$REPO/$fig" "$d/"
 figname=$(basename "$fig")
 mcpcfg=$OUT/mcp_digitizer.json
 echo "{\"mcpServers\": {\"plot-digitizer\": {\"command\": \"$REPO/.venv/bin/python\", \"args\": [\"-m\", \"digitizer.mcp_server\"], \"env\": {\"PYTHONPATH\": \"$REPO\"}}}}" > "$mcpcfg"
-req=$(python3 -c "import json;print(json.load(open('$REPO/evals/cases/$case_id/case.json'))['request'])" | sed "s|{FIG}|$d/$figname|g; s|{DIR}|$d|g")
+req=$(python3 -c "import json;print(json.load(open('$CASES/$case_id/case.json'))['request'])" | sed "s|{FIG}|$d/$figname|g; s|{DIR}|$d|g")
 prompt="$req
 
 The plot-digitizer plugin (skill + MCP server, tools named digitizer_*) is installed for you.
@@ -27,4 +28,4 @@ cd "$d" && "$CLAUDE_BIN" -p "$prompt" --model "$m" --plugin-dir "$REPO" --strict
   --setting-sources project --permission-mode acceptEdits \
   --allowedTools "Read Write Skill mcp__plot-digitizer" \
   --output-format stream-json --verbose > "$OUT/$name.jsonl" 2> "$OUT/$name.err" || true
-[ -f "$REPO/evals/cases/$case_id/truth.json" ] && "$REPO/.venv/bin/python" "$REPO/evals/grade.py" "$d" "$REPO/evals/cases/$case_id/truth.json" | tee "$OUT/$name.grade.json" || echo "no truth for $case_id"
+[ -f "$CASES/$case_id/truth.json" ] && "$REPO/.venv/bin/python" "$REPO/evals/grade.py" "$d" "$CASES/$case_id/truth.json" | tee "$OUT/$name.grade.json" || echo "no truth for $case_id"
