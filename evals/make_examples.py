@@ -17,12 +17,12 @@ REQUEST = ("Here is a figure: {FIG}. Please digitize the observed data (the mark
            "panel that has them, for every dose group, so I can calibrate my model. Give me a CSV with panel, group, x and y.")
 
 
-def profile(dose, rng):
-    c = dose * (6.0 * np.exp(-0.35 * T) + 2.5 * np.exp(-0.035 * T))
-    return c * np.exp(rng.normal(0, 0.09, len(T))), c
+def profile(dose, rng, times=T):
+    c = dose * (6.0 * np.exp(-0.35 * times) + 2.5 * np.exp(-0.035 * times))
+    return c * np.exp(rng.normal(0, 0.09, len(times))), c
 
 
-def group(ax, panel, series):
+def group(ax, panel, series, times=T):
     """Truth for one panel: tolerances of at least 3 figure pixels."""
     box = ax.get_window_extent()
     log = ax.get_yscale() == "log"
@@ -30,7 +30,7 @@ def group(ax, panel, series):
     ypp = (np.log10(y1 / y0) if log else y1 - y0) / box.height
     return {"panel": panel, "x_tol": round(max(3 * (x1 - x0) / box.width, 0.02 * T.max()), 4),
             "y_scale": "log" if log else "linear", "y_tol": round(float(max(3 * ypp, 0.04 if log else 0)), 4),
-            "series": [{"name": n, "points": np.round(np.column_stack([T, v]), 5).tolist()} for n, v in series]}
+            "series": [{"name": n, "points": np.round(np.column_stack([times, v]), 5).tolist()} for n, v in series]}
 
 
 def save(name, fig, groups):
@@ -54,20 +54,22 @@ def axes(ax, log=True):
         ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:g}"))
 
 
-def styled(name, styles):
+def styled(name, styles, times=T, fit_style=None):
+    """One panel, one marker style per dose, a model fit under each (in the marker's colour
+    unless fit_style is given)."""
     rng = np.random.default_rng(7)
     fig, ax = plt.subplots(figsize=(7, 4.6), dpi=DPI)
     axes(ax)
     series = []
-    for (label, dose, kw), color in zip(styles, [s[2]["color"] for s in styles]):
-        obs, fit = profile(dose, rng)
-        ax.plot(T, fit, color=color, lw=1.2)
-        ax.plot(T, obs, ls="none", label=label, **kw)
+    for label, dose, kw in styles:
+        obs, fit = profile(dose, rng, times)
+        ax.plot(times, fit, **(fit_style or dict(color=kw["color"], lw=1.2)))
+        ax.plot(times, obs, ls="none", label=label, **kw)
         series.append((label, obs))
     ax.legend()
     fig.tight_layout()
     fig.canvas.draw()
-    save(name, fig, [group(ax, "main", series)])
+    save(name, fig, [group(ax, "main", series, times)])
 
 
 def linked():
@@ -96,8 +98,13 @@ if __name__ == "__main__":
     styled("colour_doses", [("1 mg/kg", 1, dict(marker="o", color="#1f77b4", **k)),
                             ("5 mg/kg", 5, dict(marker="s", color="#d62728", **k)),
                             ("25 mg/kg", 25, dict(marker="^", color="#2ca02c", **k))])
-    styled("black_and_white", [("1 mg/kg", 1, dict(marker="o", color="black", mfc="white", **k)),
-                               ("5 mg/kg", 5, dict(marker="s", color="black", **k)),
-                               ("25 mg/kg", 25, dict(marker="^", color="black", **k))])
+    # Black and white: series differ only by symbol. Evenly spread early times, grey fits and
+    # no hollow circle: overlapping points and hollow circles are weak spots of the automatic step.
+    k = dict(color="black", ms=9)
+    styled("black_and_white", [("1 mg/kg", 1, dict(marker="o", **k)),
+                               ("5 mg/kg", 5, dict(marker="s", mfc="white", **k)),
+                               ("25 mg/kg", 25, dict(marker="^", **k))],
+           times=np.array([1, 4, 8, 12, 24, 36, 48, 60, 72, 84, 96], float),
+           fit_style=dict(color="#999999", lw=1, ls="--"))
     linked()
     print("wrote", sorted(p.name for p in OUT.iterdir()))

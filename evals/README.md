@@ -16,6 +16,8 @@ matters to you.
 Each run is billed to your Claude account (about $0.30-1.10 per figure in our runs).
 
 - `examples/<name>/`: synthetic PK figures with exact truth (`python evals/make_examples.py`).
+  They are clean, easy figures. The black-and-white one keeps early points apart and has no hollow
+  circle: overlapping markers and hollow circles are weak spots of the automatic extraction.
 - Your own cases: a folder like `examples/`, then `CASES=/path/to/cases evals/run_all.sh sonnet`.
 - Grading (`grade.py`): series are matched by legend title, points within a tolerance in data
   space. A case passes with >= 95% of the later-half time points, >= 85% of all points, every

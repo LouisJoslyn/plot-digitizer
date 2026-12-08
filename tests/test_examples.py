@@ -32,3 +32,19 @@ def test_truth_passes_its_own_grading(case, tmp_path):
                                 "points": np.column_stack([P[:, 0], py]).tolist()})
     ws.save("oracle")
     assert grade(str(tmp_path), str(d / "truth.json"))["pass"]
+
+
+def test_black_and_white_example_extracts_automatically(tmp_path):
+    """Same-colour series told apart by symbol: the automatic step alone passes the example."""
+    d = ROOT / "evals/examples/black_and_white"
+    ws = Workspace.create(d / "figure.png", tmp_path / "project")
+    ws.add_panel("main")
+    sug = ws.axis_suggestions("main")
+    x, y = sug["x_calibration"], sug["y_calibration"]
+    ws.set_axes("main", x=[x["p0"], x["v0"], x["p1"], x["v1"], x["scale"]],
+                y=[y["p0"], y["v0"], y["p1"], y["v1"], y["scale"]])
+    for name, row in [("1 mg/kg", 42), ("5 mg/kg", 65), ("25 mg/kg", 88)]:  # legend symbols
+        ws.define_series("main", name, symbol_xy=[638, row], r=7)
+    ws.auto_extract("main")
+    result = grade(str(tmp_path), str(d / "truth.json"))
+    assert result["pass"], result
