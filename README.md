@@ -1,63 +1,67 @@
 # plot-digitizer
 
-Get the data points out of a plot image, for example concentration-time profiles in a paper that
-you want to calibrate a model against.
+[![tests](https://github.com/LouisJoslyn/plot-digitizer/actions/workflows/tests.yml/badge.svg)](https://github.com/LouisJoslyn/plot-digitizer/actions/workflows/tests.yml)
+![Python 3.11 | 3.12](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-You (or your LLM agent) read the **structure** of the figure: panels, axis tick values, legend
-titles. The tool does the **pixel work**: finding each series' markers, snapping points to marker
-centres, drawing what it found so it can be checked, and exporting CSV.
+Mathematical models are often calibrated against data that exists only as figures in published
+papers. plot-digitizer turns those plot images back into numbers. An LLM agent reads what the
+figure *means* (panels, axis values, which legend entry is which symbol), computer-vision code
+finds *where* each marker is, and you can check and correct every point in a browser editor before
+exporting CSV. It is built first for drug concentration-time (pharmacokinetic) plots, and runs as
+an MCP server with an Agent Skill, as a web editor, or as a Python package.
 
-It comes as:
-- an **MCP server and Agent Skill**, so an LLM agent that can see images does the digitizing;
-- a **browser editor**, to review and correct points by hand;
-- a Python package.
+![The editor showing a digitized concentration-time plot: a point on every marker, three series named by dose, and a Download CSV button](docs/images/editor.png)
 
-Status: early (0.1). Review the output before relying on it.
+<sub>A synthetic figure after digitizing: a point on each marker, series named as in the legend.</sub>
 
-## Install
+## Quick start
 
-Python 3.11 or 3.12.
+Needs Python 3.11 or 3.12, and git.
 
 ```bash
+python3.12 -m venv .venv && source .venv/bin/activate
 pip install "plot-digitizer[editor] @ git+https://github.com/LouisJoslyn/plot-digitizer.git"
+python -m editor
 ```
 
-## Use with an agent
+Open http://127.0.0.1:8770 and click **Try an example PK profile**, or load your own PNG, JPG or
+PDF. Fix any misread points, then **Download CSV**.
 
-Claude Code, as a plugin (skill + MCP server; install the package first):
+## Use it with an agent
+
+With the environment above active, register the MCP server with Claude Code:
+
+```bash
+claude mcp add plot-digitizer -- "$(which plot-digitizer-mcp)"
+```
+
+Then ask: *"Digitize the observed data in figure2.png for every dose group and give me a CSV."*
+
+Other MCP clients can run `plot-digitizer-mcp` (stdio). To add the Agent Skill as well, install it
+as a Claude Code plugin (start Claude Code with the environment active):
 
 ```text
 /plugin marketplace add LouisJoslyn/plot-digitizer
 /plugin install plot-digitizer@plot-digitizer
 ```
 
-Any other MCP client: run the server command `plot-digitizer-mcp` (stdio). For Claude Code
-without the plugin:
+## How it works
 
-```bash
-claude mcp add plot-digitizer -- plot-digitizer-mcp
-```
-
-Then ask, for example: *"Digitize the observed data in figure2.png for every dose group and give
-me a CSV."*
-
-The agent works in steps it can check: it defines panels and axes, names each series exactly as
-the legend does, extracts, looks at zoomed overlays, fixes points, and writes down what it could
-not recover (markers hidden behind others are noted, not guessed). Tools are `digitizer_*`; the
-method is in [skills/plot-digitizer](skills/plot-digitizer/SKILL.md).
-
-## Use the editor
-
-```bash
-python -m editor      # then open http://127.0.0.1:8770
-```
-
-Load a PNG, JPG or PDF, frame a plot, correct the points, download CSV. An agent can hand its
-work to the editor with `digitizer_to_editor`.
+- **Split of labour.** Reading a legend is easy for a vision model and hard for pixel rules;
+  locating a marker centre is the reverse. The [MCP tools](digitizer/mcp_server.py) let each side
+  do its part.
+- **Legend-guided detection.** Each series' colour and shape come from its own legend symbol, so
+  filled, hollow and outlined markers can be told apart from fit lines and from each other.
+- **A loop the agent can check.** It extracts, looks at zoomed overlays, moves or reassigns
+  points, and records markers it cannot recover instead of guessing.
+- **Blind evals.** A fresh agent digitizes a figure from a one-line request and is
+  [graded against known values](evals/README.md), with later time points weighted most.
 
 ## Development
 
 ```bash
+git clone https://github.com/LouisJoslyn/plot-digitizer.git && cd plot-digitizer
 python3.12 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 pytest
@@ -65,22 +69,14 @@ pytest
 
 | Folder | Contents |
 |---|---|
-| `digitizer/` | engine: automatic pipeline, snapping, agent workspace, MCP server |
-| `editor/` | browser editor |
-| `skills/`, `.claude-plugin/` | Agent Skill and Claude Code plugin |
-| `evals/` | blind agent evals |
-| `bench/` | synthetic benchmark for the automatic pipeline |
-| `tools/` | development diagnostics |
-| `docs/` | development log |
+| [`digitizer/`](digitizer) | computer-vision engine and MCP server |
+| [`editor/`](editor) | browser editor (FastAPI + plain JavaScript) |
+| [`skills/`](skills/plot-digitizer/SKILL.md) | Agent Skill |
+| [`evals/`](evals) | blind agent evals and example figures |
+| [`bench/`](bench) | synthetic benchmark for the automatic pipeline |
+| [`docs/`](docs/development-log.md) | development log, including what did not work |
 
-Optional: `tools/fetch_models.sh` downloads an English OCR model used as a fallback for small
-tick labels.
+Status: early (0.1). Review the output before relying on it. Figures in papers are usually
+copyrighted: check that you may use one, and cite the source of any values you digitize.
 
-## Using figures from papers
-
-Figures are usually copyrighted. Check that you may use a figure and its data, and cite the
-source of any values you digitize.
-
-## License
-
-MIT, see [LICENSE](LICENSE).
+MIT license.
