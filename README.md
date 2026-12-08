@@ -51,8 +51,8 @@ as a Claude Code plugin (start Claude Code with the environment active):
 - **Split of labour.** Reading a legend is easy for a vision model and hard for pixel rules;
   locating a marker centre is the reverse. The [MCP tools](digitizer/mcp_server.py) let each side
   do its part.
-- **Legend-guided detection.** Each series' colour and shape come from its own legend symbol, so
-  filled, hollow and outlined markers can be told apart from fit lines and from each other.
+- **Legend-guided detection.** Each series' colour and marker shape are sampled from its own
+  legend symbol, which guides detection and keeps fit lines out of the data.
 - **A loop the agent can check.** It extracts, looks at zoomed overlays, moves or reassigns
   points, and records markers it cannot recover instead of guessing.
 - **Blind evals.** A fresh agent digitizes a figure from a one-line request and is
