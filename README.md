@@ -55,28 +55,6 @@ python -m editor      # then open http://127.0.0.1:8770
 Load a PNG, JPG or PDF, frame a plot, correct the points, download CSV. An agent can hand its
 work to the editor with `digitizer_to_editor`.
 
-## How accurate is it?
-
-Measured with blind runs: a fresh agent (Claude Sonnet) gets a figure and a one-line request, and
-is graded in data space (see [evals](evals/README.md)). The bar per figure is at least 95% of the
-later time points and 85% of all points within tolerance, every series named as in the legend,
-and few extras.
-
-On 22 pharmacokinetic figures from journals (46 panels; not distributed here):
-- every figure met the bar in at least one of its last two runs;
-- the final repeat run was cut short, so run-to-run consistency is only partly measured: of the
-  9 figures it completed, 8 passed.
-
-Read these as optimistic. The tool was developed against these same figures, the answer keys
-were corrected where checking the image showed the key was wrong, and the keys for 8 figures
-began as reviewed agent output. Some panels are graded with looser rules because their markers
-overlap too much to verify.
-
-Weak cases: markers fused at early time points, markers hidden behind others, very small images
-with many individual-subject points. Error bars are not extracted by the agent workflow.
-
-Three synthetic figures with exact values are in `evals/examples/` so you can run it yourself.
-
 ## Development
 
 ```bash
